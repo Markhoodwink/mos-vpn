@@ -1,0 +1,90 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/Markhoodwink/mos-vpn/internal/engine"
+	"github.com/Markhoodwink/mos-vpn/internal/state"
+)
+
+func newTestServer(t *testing.T) *Server {
+	t.Helper()
+	store := state.NewStoreWithDir(t.TempDir())
+	mgr := engine.NewManager()
+	return NewServer("0.1.0", mgr, store, nil)
+}
+
+func TestAPIHealthAndStatus(t *testing.T) {
+	srv := newTestServer(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/health, got %d", rec.Code)
+	}
+	var health map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
+		t.Fatalf("unmarshal health: %v", err)
+	}
+	if health["ok"] != true || health["version"] != "0.1.0" {
+		t.Fatalf("unexpected health payload: %+v", health)
+	}
+
+	reqStatus := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	recStatus := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recStatus, reqStatus)
+	if recStatus.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/status, got %d", recStatus.Code)
+	}
+}
+
+func TestAPISubscriptionValidationAndParsing(t *testing.T) {
+	srv := newTestServer(t)
+
+	// 1. Пустой ввод
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/subscription", bytes.NewBufferString(`{"input":""}`))
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on empty subscription, got %d", rec.Code)
+	}
+
+	// 2. Зашифрованная ссылка Happ
+	recHapp := httptest.NewRecorder()
+	reqHapp := httptest.NewRequest(http.MethodPost, "/api/subscription", bytes.NewBufferString(`{"input":"happ://crypt3/Secret"}`))
+	srv.Handler().ServeHTTP(recHapp, reqHapp)
+	if recHapp.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on happ://crypt, got %d", recHapp.Code)
+	}
+
+	// 3. Корректная ссылка VLESS
+	validURI := `{"input":"vless://11111111-2222-3333-4444-555555555555@vpn.example.com:443?security=tls&type=tcp#SchoolTest"}`
+	recOK := httptest.NewRecorder()
+	reqOK := httptest.NewRequest(http.MethodPost, "/api/subscription", bytes.NewBufferString(validURI))
+	srv.Handler().ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 on valid VLESS, got %d: %s", recOK.Code, recOK.Body.String())
+	}
+
+	// 4. Ошибка подключения к несуществующему ID
+	recConn := httptest.NewRecorder()
+	reqConn := httptest.NewRequest(http.MethodPost, "/api/connect", bytes.NewBufferString(`{"serverId":"missing-id"}`))
+	srv.Handler().ServeHTTP(recConn, reqConn)
+	if recConn.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on missing serverId, got %d", recConn.Code)
+	}
+
+	// 5. Проверка IP при отключённом VPN
+	recIP := httptest.NewRecorder()
+	reqIP := httptest.NewRequest(http.MethodGet, "/api/ip", nil)
+	srv.Handler().ServeHTTP(recIP, reqIP)
+	if recIP.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on /api/ip while disconnected, got %d", recIP.Code)
+	}
+}

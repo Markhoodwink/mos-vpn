@@ -1,0 +1,86 @@
+name: Сборка и релиз MOS-VPN
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Тесты, статическая сборка и релиз
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Загрузка исходного кода
+        uses: actions/checkout@v4
+
+      - name: Настройка Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Запуск тестов и go vet
+        run: |
+          go test -v ./...
+          go vet ./...
+
+      - name: Статическая сборка под Linux amd64 и Windows amd64
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/mos-vpn-linux-amd64 ./cmd/mos-vpn
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/mos-vpn-windows-amd64.exe ./cmd/mos-vpn
+
+      - name: Проверка статической линковки Linux ELF
+        run: |
+          file dist/mos-vpn-linux-amd64
+          file dist/mos-vpn-linux-amd64 | grep -qi "statically linked"
+          if ldd dist/mos-vpn-linux-amd64 2>&1 | grep -qvE "not a dynamic executable|statically linked"; then
+            echo "Ошибка: бинарник имеет динамические зависимости!"
+            ldd dist/mos-vpn-linux-amd64
+            exit 1
+          fi
+
+      - name: Smoke-тест Linux бинарника
+        run: |
+          ./dist/mos-vpn-linux-amd64 --version
+          ./dist/mos-vpn-linux-amd64 --no-open --port 18080 &
+          APP_PID=$!
+          sleep 2
+          curl -fsS http://127.0.0.1:18080/api/health
+          echo ""
+          kill -INT "$APP_PID"
+          wait "$APP_PID" || true
+
+      - name: Загрузка артефактов сборки
+        uses: actions/upload-artifact@v4
+        with:
+          name: mos-vpn-binaries
+          path: |
+            dist/mos-vpn-linux-amd64
+            dist/mos-vpn-windows-amd64.exe
+
+      - name: Публикация GitHub Release v0.1.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0
+          name: MOS-VPN v0.1.0
+          body_path: CHANGELOG.md
+          files: |
+            dist/mos-vpn-linux-amd64
+            dist/mos-vpn-windows-amd64.exe
+
+      - name: Уведомление в ntfy о результате CI
+        if: always()
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            MSG="GitHub Actions: MOS-VPN v0.1.0 успешно собран, статическая линковка и smoke-тест пройдены, релиз опубликован."
+            PRIO="default"
+          else
+            MSG="GitHub Actions: ошибка при сборке или проверке MOS-VPN v0.1.0 (статус: ${{ job.status }})."
+            PRIO="high"
+          fi
+          curl -fsS -H "Title: MOS-VPN CI" -H "Priority: ${PRIO}" -d "${MSG}" https://ntfy.sh/agent_work || true

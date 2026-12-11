@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MOS-VPN v0.1.0</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">M</div>
+        <div>
+          <h1>MOS-VPN <span class="version-tag" id="versionTag">v0.1.0</span></h1>
+          <p class="subtitle">Автономный клиент для М ОС и Windows</p>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="badges">
+          <span class="badge" id="httpBadge">HTTP 127.0.0.1:10809</span>
+          <span class="badge" id="socksBadge">SOCKS5 127.0.0.1:10808</span>
+        </div>
+        <div class="status-pill status-off" id="statusPill">Отключён</div>
+      </div>
+    </header>
+
+    <div class="alert hidden" id="alertBox" role="status"></div>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-header">
+          <h2>Подписка или ключ</h2>
+          <span class="hint">HTTPS-подписка, vless://, trojan://, vmess://, ss:// или JSON Xray</span>
+        </div>
+
+        <div class="sub-form">
+          <textarea id="subInput" rows="2" placeholder="Вставьте ссылку подписки (https://...) или ключ (vless://...)"></textarea>
+          <button class="btn btn-primary" id="loadSubBtn" type="button">Загрузить серверы</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Серверы <span class="count-pill" id="serverCount">0</span></h2>
+          <button class="btn btn-secondary" id="pingBtn" type="button">Проверить пинг</button>
+        </div>
+
+        <div class="server-list" id="serverList">
+          <div class="empty-state">Список серверов пуст. Вставьте подписку или ключ выше.</div>
+        </div>
+      </section>
+
+      <section class="card controls-card">
+        <div class="card-header">
+          <h2>Управление подключением</h2>
+          <span class="hint" id="activeNodeLabel">Сервер не выбран</span>
+        </div>
+
+        <div class="primary-actions">
+          <button class="btn btn-connect" id="connectBtn" type="button">Подключить</button>
+          <button class="btn btn-secondary" id="launchBrowserBtn" type="button">Открыть браузер через VPN</button>
+          <button class="btn btn-secondary" id="checkIpBtn" type="button">Проверить IP</button>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-title">Системный прокси (<span id="sysProxyLabel">М ОС / KDE</span>)</div>
+            <div class="toggle-desc">Направляет системные приложения и браузер через 127.0.0.1:10809 без прав root</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="sysProxyToggle">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="ip-box hidden" id="ipBox"></div>
+      </section>
+    </main>
+
+    <footer class="footer-card card">
+      <div class="footer-actions">
+        <button class="btn btn-ghost" id="toggleLogsBtn" type="button" aria-expanded="false">Логи (показать)</button>
+        <button class="btn btn-danger" id="wipeExitBtn" type="button">Стереть данные и выйти</button>
+      </div>
+
+      <div class="logs-panel hidden" id="logsPanel">
+        <div class="logs-toolbar">
+          <span>Последние события (до 200 строк)</span>
+          <button class="btn btn-ghost btn-sm" id="refreshLogsBtn" type="button">Обновить</button>
+        </div>
+        <pre class="logs-pre" id="logsPre"></pre>
+      </div>
+    </footer>
+  </div>
+
+  <div class="modal-backdrop hidden" id="wipeModal">
+    <div class="modal">
+      <h3>Стереть все данные и выйти?</h3>
+      <p>VPN будет отключён, системный прокси сброшен, временный профиль браузера и файл <code>state.json</code> удалены без возможности восстановления.</p>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" id="cancelWipeBtn" type="button">Отмена</button>
+        <button class="btn btn-danger" id="confirmWipeBtn" type="button">Да, стереть и выйти</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
