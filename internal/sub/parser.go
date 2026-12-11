@@ -254,11 +254,6 @@ func parseVLESS(raw string, idx int) (ServerNode, error) {
 		return ServerNode{}, fmt.Errorf("отсутствует UUID в ссылке VLESS")
 	}
 
-	network := normalizeNetwork(q.Get("type"))
-	security := strings.ToLower(strings.TrimSpace(q.Get("security")))
-	if security == "" {
-		security = "none"
-	}
 	encryption := strings.TrimSpace(q.Get("encryption"))
 	if encryption == "" {
 		encryption = "none"
@@ -269,31 +264,18 @@ func parseVLESS(raw string, idx int) (ServerNode, error) {
 		name = fmt.Sprintf("VLESS %s:%d", host, port)
 	}
 
-	return ServerNode{
-		ID:            makeNodeID(raw, idx),
-		Name:          name,
-		Protocol:      "vless",
-		Host:          host,
-		Port:          port,
-		RawURI:        raw,
-		UUID:          uuid,
-		Encryption:    encryption,
-		Flow:          strings.TrimSpace(q.Get("flow")),
-		Network:       network,
-		Security:      security,
-		SNI:           firstNonEmpty(q.Get("sni"), q.Get("peer")),
-		Fingerprint:   strings.TrimSpace(q.Get("fp")),
-		ALPN:          splitCSV(q.Get("alpn")),
-		AllowInsecure: parseBoolFlag(q.Get("allowInsecure"), q.Get("insecure")),
-		PublicKey:     strings.TrimSpace(q.Get("pbk")),
-		ShortID:       strings.TrimSpace(q.Get("sid")),
-		SpiderX:       strings.TrimSpace(q.Get("spx")),
-		Path:          strings.TrimSpace(q.Get("path")),
-		HostHeader:    strings.TrimSpace(q.Get("host")),
-		ServiceName:   strings.TrimSpace(q.Get("serviceName")),
-		GRPCMode:      strings.TrimSpace(q.Get("mode")),
-		HeaderType:    strings.TrimSpace(q.Get("headerType")),
-	}, nil
+	node := ServerNode{
+		ID:         makeNodeID(raw, idx),
+		Name:       name,
+		Protocol:   "vless",
+		Host:       host,
+		Port:       port,
+		RawURI:     raw,
+		UUID:       uuid,
+		Encryption: encryption,
+	}
+	applyQueryParams(&node, q, "none")
+	return node, nil
 }
 
 func parseTrojan(raw string, idx int) (ServerNode, error) {
@@ -316,40 +298,69 @@ func parseTrojan(raw string, idx int) (ServerNode, error) {
 	}
 
 	q := u.Query()
-	network := normalizeNetwork(q.Get("type"))
-	security := strings.ToLower(strings.TrimSpace(q.Get("security")))
-	if security == "" {
-		security = "tls"
-	}
-
 	name := decodeFragment(u.Fragment)
 	if name == "" {
 		name = fmt.Sprintf("Trojan %s:%d", host, port)
 	}
 
-	return ServerNode{
-		ID:            makeNodeID(raw, idx),
-		Name:          name,
-		Protocol:      "trojan",
-		Host:          host,
-		Port:          port,
-		RawURI:        raw,
-		Password:      password,
-		Network:       network,
-		Security:      security,
-		SNI:           firstNonEmpty(q.Get("sni"), q.Get("peer")),
-		Fingerprint:   strings.TrimSpace(q.Get("fp")),
-		ALPN:          splitCSV(q.Get("alpn")),
-		AllowInsecure: parseBoolFlag(q.Get("allowInsecure"), q.Get("insecure")),
-		PublicKey:     strings.TrimSpace(q.Get("pbk")),
-		ShortID:       strings.TrimSpace(q.Get("sid")),
-		SpiderX:       strings.TrimSpace(q.Get("spx")),
-		Path:          strings.TrimSpace(q.Get("path")),
-		HostHeader:    strings.TrimSpace(q.Get("host")),
-		ServiceName:   strings.TrimSpace(q.Get("serviceName")),
-		GRPCMode:      strings.TrimSpace(q.Get("mode")),
-		HeaderType:    strings.TrimSpace(q.Get("headerType")),
-	}, nil
+	node := ServerNode{
+		ID:       makeNodeID(raw, idx),
+		Name:     name,
+		Protocol: "trojan",
+		Host:     host,
+		Port:     port,
+		RawURI:   raw,
+		Password: password,
+	}
+	applyQueryParams(&node, q, "tls")
+	return node, nil
+}
+
+func applyQueryParams(node *ServerNode, q url.Values, defaultSecurity string) {
+	network := normalizeNetwork(q.Get("type"))
+	security := strings.ToLower(strings.TrimSpace(q.Get("security")))
+	if security == "" {
+		security = defaultSecurity
+	}
+
+	fp := strings.TrimSpace(q.Get("fp"))
+	if security == "reality" && fp == "" {
+		fp = "chrome"
+	}
+
+	flow := strings.TrimSpace(q.Get("flow"))
+	if network != "tcp" || (security != "tls" && security != "reality") {
+		flow = ""
+	}
+
+	mode := strings.TrimSpace(q.Get("mode"))
+	var grpcMode, xhttpMode string
+	switch network {
+	case "grpc":
+		grpcMode = mode
+	case "xhttp":
+		xhttpMode = mode
+	}
+
+	node.Network = network
+	node.Security = security
+	node.Flow = flow
+	node.SNI = firstNonEmpty(q.Get("sni"), q.Get("serverName"), q.Get("peer"))
+	node.Fingerprint = fp
+	node.ALPN = splitCSV(q.Get("alpn"))
+	node.AllowInsecure = parseBoolFlag(q.Get("allowInsecure"), q.Get("insecure"))
+	node.PinnedPeerCertSha256 = strings.TrimSpace(q.Get("pcs"))
+	node.PublicKey = strings.TrimSpace(q.Get("pbk"))
+	node.ShortID = strings.TrimSpace(q.Get("sid"))
+	node.SpiderX = strings.TrimSpace(q.Get("spx"))
+	node.Path = strings.TrimSpace(q.Get("path"))
+	node.HostHeader = strings.TrimSpace(q.Get("host"))
+	node.ServiceName = strings.TrimSpace(q.Get("serviceName"))
+	node.GRPCMode = grpcMode
+	node.Authority = strings.TrimSpace(q.Get("authority"))
+	node.XHTTPMode = xhttpMode
+	node.EarlyData = parseAnyInt(q.Get("ed"))
+	node.HeaderType = strings.TrimSpace(q.Get("headerType"))
 }
 
 type vmessPayload struct {

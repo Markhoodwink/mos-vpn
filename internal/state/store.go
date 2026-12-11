@@ -17,6 +17,8 @@ type AppState struct {
 	Servers          []sub.ServerNode `json:"servers"`
 	SelectedServerID string           `json:"selectedServerId"`
 	SysProxyEnabled  bool             `json:"sysProxyEnabled"`
+	DirectRU         bool             `json:"direct_ru"`
+	DebugLogs        bool             `json:"debug_logs"`
 }
 
 // Store управляет чтением, записью и полным удалением state.json.
@@ -57,7 +59,7 @@ func (s *Store) Load() (AppState, error) {
 	data, err := os.ReadFile(s.filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return AppState{}, nil
+			return AppState{DirectRU: true}, nil
 		}
 		return AppState{}, fmt.Errorf("не удалось прочитать state.json: %w", err)
 	}
@@ -65,6 +67,14 @@ func (s *Store) Load() (AppState, error) {
 	var st AppState
 	if err := json.Unmarshal(data, &st); err != nil {
 		return AppState{}, fmt.Errorf("не удалось разобрать state.json: %w", err)
+	}
+
+	// Обратная совместимость с v0.1.0: если поле direct_ru отсутствует, включаем обход .ru/.рф по умолчанию.
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(data, &rawMap); err == nil {
+		if _, ok := rawMap["direct_ru"]; !ok {
+			st.DirectRU = true
+		}
 	}
 	return st, nil
 }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MOS-VPN v0.1.0</title>
+  <title>MOS-VPN v0.2.0</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -12,7 +12,7 @@
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">M</div>
         <div>
-          <h1>MOS-VPN <span class="version-tag" id="versionTag">v0.1.0</span></h1>
+          <h1>MOS-VPN <span class="version-tag" id="versionTag">v0.2.0</span></h1>
           <p class="subtitle">Автономный клиент для М ОС и Windows</p>
         </div>
       </div>
@@ -47,6 +47,16 @@
           <button class="btn btn-secondary" id="pingBtn" type="button">Проверить пинг</button>
         </div>
 
+        <div class="server-toolbar">
+          <input class="search-input" id="serverSearch" type="search" placeholder="Поиск по названию, стране или протоколу..." autocomplete="off">
+          <div class="filter-chips" id="filterChips" role="group" aria-label="Фильтр серверов">
+            <button class="chip active" type="button" data-filter="all">Все</button>
+            <button class="chip" type="button" data-filter="reachable">Доступные</button>
+            <button class="chip" type="button" data-filter="reality">REALITY</button>
+            <button class="chip" type="button" data-filter="tls">TLS</button>
+          </div>
+        </div>
+
         <div class="server-list" id="serverList">
           <div class="empty-state">Список серверов пуст. Вставьте подписку или ключ выше.</div>
         </div>
@@ -64,15 +74,28 @@
           <button class="btn btn-secondary" id="checkIpBtn" type="button">Проверить IP</button>
         </div>
 
-        <div class="toggle-row">
-          <div>
-            <div class="toggle-title">Системный прокси (<span id="sysProxyLabel">М ОС / KDE</span>)</div>
-            <div class="toggle-desc">Направляет системные приложения и браузер через 127.0.0.1:10809 без прав root</div>
+        <div class="toggle-stack">
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-title">Системный прокси (<span id="sysProxyLabel">М ОС / KDE</span>)</div>
+              <div class="toggle-desc">Направляет системные приложения и браузер через 127.0.0.1:10809 без прав root</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="sysProxyToggle">
+              <span class="slider"></span>
+            </label>
           </div>
-          <label class="switch">
-            <input type="checkbox" id="sysProxyToggle">
-            <span class="slider"></span>
-          </label>
+
+          <div class="toggle-row">
+            <div>
+              <div class="toggle-title">Российские сайты напрямую (.ru / .рф — МЭШ, Госуслуги)</div>
+              <div class="toggle-desc">Открывает российские школьные и государственные порталы без VPN, даже когда туннель включён</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="directRuToggle" checked>
+              <span class="slider"></span>
+            </label>
+          </div>
         </div>
 
         <div class="ip-box hidden" id="ipBox"></div>
@@ -88,7 +111,14 @@
       <div class="logs-panel hidden" id="logsPanel">
         <div class="logs-toolbar">
           <span>Последние события (до 200 строк)</span>
-          <button class="btn btn-ghost btn-sm" id="refreshLogsBtn" type="button">Обновить</button>
+          <div class="logs-controls">
+            <label class="checkbox-label">
+              <input type="checkbox" id="debugLogsToggle">
+              <span>Подробные логи Xray (debug)</span>
+            </label>
+            <button class="btn btn-ghost btn-sm" id="copyLogsBtn" type="button">Копировать логи</button>
+            <button class="btn btn-ghost btn-sm" id="refreshLogsBtn" type="button">Обновить</button>
+          </div>
         </div>
         <pre class="logs-pre" id="logsPre"></pre>
       </div>

@@ -3,10 +3,12 @@ package engine
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Markhoodwink/mos-vpn/internal/sub"
+	xlog "github.com/xtls/xray-core/common/log"
 	core "github.com/xtls/xray-core/core"
 	_ "github.com/xtls/xray-core/main/distro/all"
 )
@@ -37,7 +39,10 @@ type Manager struct {
 	activeServer *sub.ServerNode
 	startedAt    time.Time
 	lastError    string
-	logs         []LogEntry
+
+	logsMu    sync.Mutex
+	debugLogs bool
+	logs      []LogEntry
 }
 
 // NewManager создаёт новый менеджер Xray-движка.
@@ -51,10 +56,16 @@ func NewManager() *Manager {
 
 // AddLog добавляет запись в кольцевой буфер журнала (до 200 последних строк).
 func (m *Manager) AddLog(level, msg string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.logsMu.Lock()
+	defer m.logsMu.Unlock()
 
 	m.addLogLocked(level, msg)
+}
+
+func (m *Manager) setDebugLogs(enabled bool) {
+	m.logsMu.Lock()
+	m.debugLogs = enabled
+	m.logsMu.Unlock()
 }
 
 func (m *Manager) addLogLocked(level, msg string) {
@@ -73,8 +84,8 @@ func (m *Manager) addLogLocked(level, msg string) {
 
 // Logs возвращает копию текущих записей журнала.
 func (m *Manager) Logs() []LogEntry {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.logsMu.Lock()
+	defer m.logsMu.Unlock()
 
 	out := make([]LogEntry, len(m.logs))
 	copy(out, m.logs)
@@ -83,6 +94,11 @@ func (m *Manager) Logs() []LogEntry {
 
 // Start собирает конфигурацию и запускает встроенный Xray-core.
 func (m *Manager) Start(node sub.ServerNode, subHost string) error {
+	return m.StartWithOptions(node, subHost, sub.BuildOptions{})
+}
+
+// StartWithOptions собирает конфигурацию с заданными параметрами и запускает встроенный Xray-core.
+func (m *Manager) StartWithOptions(node sub.ServerNode, subHost string, opts sub.BuildOptions) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -90,44 +106,102 @@ func (m *Manager) Start(node sub.ServerNode, subHost string) error {
 		_ = m.instance.Close()
 		m.instance = nil
 		m.activeServer = nil
-		m.addLogLocked("info", "Предыдущее подключение остановлено перед переключением")
+		m.AddLog("info", "Предыдущее подключение остановлено перед переключением")
 	}
 
-	cfgBytes, err := sub.BuildXrayConfig(node, subHost)
+	m.setDebugLogs(opts.DebugLogs)
+
+	cfgBytes, err := sub.BuildXrayConfigWithOptions(node, subHost, opts)
 	if err != nil {
 		m.lastError = fmt.Sprintf("Ошибка сборки конфигурации Xray: %v", err)
-		m.addLogLocked("error", m.lastError)
+		m.AddLog("error", m.lastError)
 		return fmt.Errorf("%s", m.lastError)
 	}
 
 	cfg, err := core.LoadConfig("json", bytes.NewReader(cfgBytes))
 	if err != nil {
 		m.lastError = fmt.Sprintf("Ошибка разбора конфигурации ядром Xray: %v", err)
-		m.addLogLocked("error", m.lastError)
+		m.AddLog("error", m.lastError)
 		return fmt.Errorf("%s", m.lastError)
 	}
 
 	inst, err := core.New(cfg)
 	if err != nil {
 		m.lastError = fmt.Sprintf("Не удалось создать экземпляр Xray: %v", err)
-		m.addLogLocked("error", m.lastError)
+		m.AddLog("error", m.lastError)
 		return fmt.Errorf("%s", m.lastError)
 	}
 
 	if err := inst.Start(); err != nil {
 		_ = inst.Close()
 		m.lastError = fmt.Sprintf("Не удалось запустить Xray (возможно, порт 10808/10809 уже занят): %v", err)
-		m.addLogLocked("error", m.lastError)
+		m.AddLog("error", m.lastError)
 		return fmt.Errorf("%s", m.lastError)
 	}
+
+	xlog.RegisterHandler(&managerLogHandler{mgr: m})
 
 	nodeCopy := node
 	m.instance = inst
 	m.activeServer = &nodeCopy
 	m.startedAt = time.Now()
 	m.lastError = ""
-	m.addLogLocked("info", fmt.Sprintf("Подключено к узлу «%s» (%s:%d, %s/%s)", node.Name, node.Host, node.Port, node.Protocol, node.Security))
+	m.AddLog("info", fmt.Sprintf("Подключено к узлу «%s» (%s:%d, %s/%s)", node.Name, node.Host, node.Port, node.Protocol, node.Security))
 	return nil
+}
+
+type managerLogHandler struct {
+	mgr *Manager
+}
+
+func (h *managerLogHandler) Handle(msg xlog.Message) {
+	if msg == nil || h.mgr == nil {
+		return
+	}
+	text := strings.TrimSpace(msg.String())
+	if text == "" {
+		return
+	}
+
+	level := "info"
+	if gm, ok := msg.(*xlog.GeneralMessage); ok {
+		switch gm.Severity {
+		case xlog.Severity_Error:
+			level = "error"
+		case xlog.Severity_Warning:
+			level = "warn"
+		case xlog.Severity_Info:
+			level = "info"
+		case xlog.Severity_Debug:
+			level = "debug"
+		}
+	}
+
+	h.mgr.logsMu.Lock()
+	debugEnabled := h.mgr.debugLogs
+	if level == "debug" && !debugEnabled {
+		h.mgr.logsMu.Unlock()
+		return
+	}
+	if level == "info" && !debugEnabled && !isImportantXrayMessage(text) {
+		h.mgr.logsMu.Unlock()
+		return
+	}
+	if isImportantXrayMessage(text) && level == "info" {
+		level = "warn"
+	}
+	h.mgr.addLogLocked(level, "[Xray] "+text)
+	h.mgr.logsMu.Unlock()
+}
+
+func isImportantXrayMessage(text string) bool {
+	lower := strings.ToLower(text)
+	for _, kw := range []string{"failed", "error", "tls:", "x509:", "rejected", "unavailable", "closed", "timeout", "eof"} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 // Stop останавливает активный экземпляр Xray-core.
@@ -149,10 +223,10 @@ func (m *Manager) Stop() error {
 
 	if err != nil {
 		m.lastError = fmt.Sprintf("Ошибка остановки ядра Xray: %v", err)
-		m.addLogLocked("error", m.lastError)
+		m.AddLog("error", m.lastError)
 		return err
 	}
-	m.addLogLocked("info", fmt.Sprintf("Отключено от узла «%s»", name))
+	m.AddLog("info", fmt.Sprintf("Отключено от узла «%s»", name))
 	return nil
 }
 

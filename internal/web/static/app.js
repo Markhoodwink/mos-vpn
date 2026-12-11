@@ -5,6 +5,10 @@
     selectedServerId: "",
     pings: {},
     sysProxyEnabled: false,
+    directRu: true,
+    debugLogs: false,
+    searchQuery: "",
+    filterMode: "all",
     logsOpen: false,
   };
 
@@ -17,6 +21,8 @@
     subInput: document.getElementById("subInput"),
     loadSubBtn: document.getElementById("loadSubBtn"),
     serverCount: document.getElementById("serverCount"),
+    serverSearch: document.getElementById("serverSearch"),
+    filterChips: document.getElementById("filterChips"),
     serverList: document.getElementById("serverList"),
     pingBtn: document.getElementById("pingBtn"),
     activeNodeLabel: document.getElementById("activeNodeLabel"),
@@ -25,10 +31,13 @@
     checkIpBtn: document.getElementById("checkIpBtn"),
     sysProxyToggle: document.getElementById("sysProxyToggle"),
     sysProxyLabel: document.getElementById("sysProxyLabel"),
+    directRuToggle: document.getElementById("directRuToggle"),
     ipBox: document.getElementById("ipBox"),
     toggleLogsBtn: document.getElementById("toggleLogsBtn"),
     logsPanel: document.getElementById("logsPanel"),
     logsPre: document.getElementById("logsPre"),
+    debugLogsToggle: document.getElementById("debugLogsToggle"),
+    copyLogsBtn: document.getElementById("copyLogsBtn"),
     refreshLogsBtn: document.getElementById("refreshLogsBtn"),
     wipeExitBtn: document.getElementById("wipeExitBtn"),
     wipeModal: document.getElementById("wipeModal"),
@@ -71,6 +80,8 @@
       els.connectBtn.classList.remove("connected");
     }
     els.sysProxyToggle.checked = state.sysProxyEnabled;
+    els.directRuToggle.checked = state.directRu;
+    els.debugLogsToggle.checked = state.debugLogs;
 
     const sel = state.servers.find((s) => s.id === state.selectedServerId);
     els.activeNodeLabel.textContent = sel
@@ -78,8 +89,49 @@
       : "Сервер не выбран";
   }
 
+  function getFilteredAndSortedServers() {
+    const query = state.searchQuery.trim().toLowerCase();
+    const hasPings = Object.keys(state.pings).length > 0;
+
+    const filtered = state.servers.filter((srv) => {
+      const sec = (srv.security || "").toLowerCase();
+      if (state.filterMode === "reachable") {
+        if (!state.pings[srv.id]?.reachable) return false;
+      } else if (state.filterMode === "reality") {
+        if (sec !== "reality") return false;
+      } else if (state.filterMode === "tls") {
+        if (sec !== "tls") return false;
+      }
+
+      if (!query) return true;
+      const hay = `${srv.name || ""} ${srv.host || ""} ${srv.protocol || ""} ${srv.network || ""} ${srv.security || ""}`.toLowerCase();
+      return hay.includes(query);
+    });
+
+    if (!hasPings) return filtered;
+
+    return filtered
+      .map((srv, idx) => ({ srv, idx }))
+      .sort((a, b) => {
+        const pa = state.pings[a.srv.id];
+        const pb = state.pings[b.srv.id];
+        const ra = pa ? (pa.reachable ? 0 : 2) : 1;
+        const rb = pb ? (pb.reachable ? 0 : 2) : 1;
+        if (ra !== rb) return ra - rb;
+        if (ra === 0 && pa.latencyMs !== pb.latencyMs) {
+          return pa.latencyMs - pb.latencyMs;
+        }
+        return a.idx - b.idx;
+      })
+      .map((item) => item.srv);
+  }
+
   function renderServers() {
-    els.serverCount.textContent = String(state.servers.length);
+    const visible = getFilteredAndSortedServers();
+    els.serverCount.textContent =
+      visible.length === state.servers.length
+        ? String(state.servers.length)
+        : `${visible.length} / ${state.servers.length}`;
     els.serverList.innerHTML = "";
 
     if (!state.servers.length) {
@@ -91,10 +143,21 @@
       return;
     }
 
-    for (const srv of state.servers) {
+    if (!visible.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "По вашему запросу серверы не найдены. Измените поиск или фильтр.";
+      els.serverList.appendChild(empty);
+      renderStatus();
+      return;
+    }
+
+    let selectedEl = null;
+    for (const srv of visible) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `server-item${srv.id === state.selectedServerId ? " selected" : ""}`;
+      const isSelected = srv.id === state.selectedServerId;
+      btn.className = `server-item${isSelected ? " selected" : ""}`;
       btn.addEventListener("click", () => {
         state.selectedServerId = srv.id;
         renderServers();
@@ -135,6 +198,11 @@
       btn.appendChild(main);
       btn.appendChild(ping);
       els.serverList.appendChild(btn);
+      if (isSelected) selectedEl = btn;
+    }
+
+    if (selectedEl) {
+      selectedEl.scrollIntoView({ block: "nearest" });
     }
 
     renderStatus();
@@ -146,6 +214,8 @@
     state.servers = Array.isArray(data.servers) ? data.servers : [];
     state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
     state.sysProxyEnabled = Boolean(data.sysProxyEnabled);
+    state.directRu = data.directRu !== undefined ? Boolean(data.directRu) : true;
+    state.debugLogs = Boolean(data.debugLogs);
     if (data.version) els.versionTag.textContent = `v${data.version}`;
     if (data.httpProxy) els.httpBadge.textContent = `HTTP ${data.httpProxy}`;
     if (data.socksProxy) els.socksBadge.textContent = `SOCKS5 ${data.socksProxy}`;
@@ -205,6 +275,45 @@
     }
   });
 
+  els.serverSearch.addEventListener("input", () => {
+    state.searchQuery = els.serverSearch.value;
+    renderServers();
+  });
+
+  els.filterChips.addEventListener("click", (e) => {
+    const chip = e.target.closest(".chip");
+    if (!chip) return;
+    state.filterMode = chip.dataset.filter || "all";
+    for (const c of els.filterChips.querySelectorAll(".chip")) {
+      c.classList.toggle("active", c === chip);
+    }
+    renderServers();
+  });
+
+  async function verifyTunnelIP(silent = false) {
+    if (!state.connected) return;
+    els.checkIpBtn.disabled = true;
+    els.checkIpBtn.textContent = "Проверяем IP...";
+    els.ipBox.className = "ip-box ip-loading";
+    els.ipBox.textContent = "Проверяем прохождение трафика через VPN-туннель...";
+    try {
+      const data = await api("/api/ip");
+      const info = data.info;
+      const loc = [info.country, info.city].filter(Boolean).join(", ");
+      els.ipBox.className = "ip-box";
+      els.ipBox.textContent = `Туннель работает • Внешний IP: ${info.ip}${loc ? ` • ${loc}` : ""}${info.isp ? ` • ${info.isp}` : ""}`;
+      if (state.logsOpen) await refreshLogs();
+    } catch (err) {
+      els.ipBox.className = "ip-box ip-error";
+      els.ipBox.textContent = `Проверка туннеля не пройдена: ${err.message}`;
+      if (!silent) showAlert(err.message, "error");
+      if (state.logsOpen) await refreshLogs();
+    } finally {
+      els.checkIpBtn.disabled = false;
+      els.checkIpBtn.textContent = "Проверить IP";
+    }
+  }
+
   els.connectBtn.addEventListener("click", async () => {
     els.connectBtn.disabled = true;
     try {
@@ -212,7 +321,7 @@
         const data = await api("/api/disconnect", { method: "POST", body: "{}" });
         state.connected = false;
         state.sysProxyEnabled = Boolean(data.sysProxyEnabled);
-        els.ipBox.classList.add("hidden");
+        els.ipBox.className = "ip-box hidden";
         showAlert("VPN отключён.", "info");
       } else {
         if (!state.selectedServerId) {
@@ -227,8 +336,13 @@
         if (data.warning) {
           showAlert(`Подключено, но системный прокси не включён: ${data.warning}`, "error");
         } else {
-          showAlert("VPN успешно подключён.", "info");
+          showAlert("VPN подключён. Проверяем прохождение трафика...", "info");
         }
+        renderStatus();
+        if (state.logsOpen) await refreshLogs();
+        // Неблокирующая автоматическая проверка реального прохождения трафика через туннель
+        verifyTunnelIP(true);
+        return;
       }
       renderStatus();
       if (state.logsOpen) await refreshLogs();
@@ -256,6 +370,58 @@
     }
   });
 
+  els.directRuToggle.addEventListener("change", async () => {
+    const wanted = els.directRuToggle.checked;
+    try {
+      const data = await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ directRu: wanted }),
+      });
+      state.directRu = Boolean(data.directRu);
+      showAlert(
+        wanted
+          ? "Российские сайты (.ru / .рф — МЭШ, Госуслуги) теперь открываются напрямую."
+          : "Все сайты (включая .ru / .рф) направляются через VPN.",
+        "info"
+      );
+      if (state.logsOpen) await refreshLogs();
+    } catch (err) {
+      els.directRuToggle.checked = !wanted;
+      state.directRu = !wanted;
+      showAlert(err.message, "error");
+    }
+  });
+
+  els.debugLogsToggle.addEventListener("change", async () => {
+    const wanted = els.debugLogsToggle.checked;
+    try {
+      const data = await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ debugLogs: wanted }),
+      });
+      state.debugLogs = Boolean(data.debugLogs);
+      if (state.logsOpen) await refreshLogs();
+    } catch (err) {
+      els.debugLogsToggle.checked = !wanted;
+      state.debugLogs = !wanted;
+      showAlert(err.message, "error");
+    }
+  });
+
+  els.copyLogsBtn.addEventListener("click", async () => {
+    const text = els.logsPre.textContent || "";
+    try {
+      await navigator.clipboard.writeText(text);
+      const prev = els.copyLogsBtn.textContent;
+      els.copyLogsBtn.textContent = "Скопировано";
+      setTimeout(() => {
+        els.copyLogsBtn.textContent = prev;
+      }, 1500);
+    } catch {
+      showAlert("Не удалось скопировать логи в буфер обмена.", "error");
+    }
+  });
+
   els.launchBrowserBtn.addEventListener("click", async () => {
     els.launchBrowserBtn.disabled = true;
     try {
@@ -269,22 +435,12 @@
     }
   });
 
-  els.checkIpBtn.addEventListener("click", async () => {
-    els.checkIpBtn.disabled = true;
-    els.checkIpBtn.textContent = "Проверяем IP...";
-    try {
-      const data = await api("/api/ip");
-      const info = data.info;
-      const loc = [info.country, info.city].filter(Boolean).join(", ");
-      els.ipBox.textContent = `Внешний IP через VPN: ${info.ip}${loc ? ` • ${loc}` : ""}${info.isp ? ` • ${info.isp}` : ""}`;
-      els.ipBox.classList.remove("hidden");
-      if (state.logsOpen) await refreshLogs();
-    } catch (err) {
-      showAlert(err.message, "error");
-    } finally {
-      els.checkIpBtn.disabled = false;
-      els.checkIpBtn.textContent = "Проверить IP";
+  els.checkIpBtn.addEventListener("click", () => {
+    if (!state.connected) {
+      showAlert("VPN отключён. Подключитесь к серверу, чтобы проверить внешний IP.", "error");
+      return;
     }
+    verifyTunnelIP(false);
   });
 
   els.toggleLogsBtn.addEventListener("click", async () => {

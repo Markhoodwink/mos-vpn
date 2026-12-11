@@ -18,12 +18,23 @@ const (
 	SOCKSProxyPort = 10808
 )
 
+// BuildOptions задаёт дополнительные параметры сборки конфигурации Xray.
+type BuildOptions struct {
+	DirectRU  bool
+	DebugLogs bool
+}
+
 // BuildXrayConfig формирует JSON-конфигурацию Xray-core для выбранного узла.
 func BuildXrayConfig(node ServerNode, subHost string) ([]byte, error) {
+	return BuildXrayConfigWithOptions(node, subHost, BuildOptions{})
+}
+
+// BuildXrayConfigWithOptions формирует JSON-конфигурацию Xray-core с учётом настроек маршрутизации и логирования.
+func BuildXrayConfigWithOptions(node ServerNode, subHost string, opts BuildOptions) ([]byte, error) {
 	inbounds := buildLocalInbounds()
 
 	if node.Protocol == "raw" {
-		return buildRawConfig(node.RawConfig, inbounds)
+		return buildRawConfig(node.RawConfig, inbounds, opts)
 	}
 
 	proxyOutbound, err := buildProxyOutbound(node)
@@ -64,15 +75,28 @@ func BuildXrayConfig(node ServerNode, subHost string) ([]byte, error) {
 		}
 	}
 
+	if opts.DirectRU {
+		rules = append(rules, map[string]any{
+			"type":        "field",
+			"domain":      []string{"domain:ru", "domain:xn--p1ai", "domain:su", "domain:mos.ru", "domain:gosuslugi.ru"},
+			"outboundTag": "direct",
+		})
+	}
+
 	rules = append(rules, map[string]any{
 		"type":        "field",
 		"network":     "tcp,udp",
 		"outboundTag": "proxy",
 	})
 
+	logLevel := "info"
+	if opts.DebugLogs {
+		logLevel = "debug"
+	}
+
 	cfg := map[string]any{
 		"log": map[string]any{
-			"loglevel": "warning",
+			"loglevel": logLevel,
 		},
 		"inbounds":  inbounds,
 		"outbounds": outbounds,
@@ -86,6 +110,11 @@ func BuildXrayConfig(node ServerNode, subHost string) ([]byte, error) {
 }
 
 func buildLocalInbounds() []map[string]any {
+	sniffing := map[string]any{
+		"enabled":      true,
+		"destOverride": []string{"http", "tls"},
+		"routeOnly":    true,
+	}
 	return []map[string]any{
 		{
 			"tag":      "http-in",
@@ -95,6 +124,7 @@ func buildLocalInbounds() []map[string]any {
 			"settings": map[string]any{
 				"allowTransparent": false,
 			},
+			"sniffing": sniffing,
 		},
 		{
 			"tag":      "socks-in",
@@ -105,15 +135,12 @@ func buildLocalInbounds() []map[string]any {
 				"auth": "noauth",
 				"udp":  true,
 			},
-			"sniffing": map[string]any{
-				"enabled":      true,
-				"destOverride": []string{"http", "tls"},
-			},
+			"sniffing": sniffing,
 		},
 	}
 }
 
-func buildRawConfig(raw json.RawMessage, inbounds []map[string]any) ([]byte, error) {
+func buildRawConfig(raw json.RawMessage, inbounds []map[string]any, opts BuildOptions) ([]byte, error) {
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("пустая JSON-конфигурация Xray")
 	}
@@ -122,6 +149,9 @@ func buildRawConfig(raw json.RawMessage, inbounds []map[string]any) ([]byte, err
 		return nil, fmt.Errorf("ошибка разбора JSON-конфигурации Xray: %w", err)
 	}
 	cfg["inbounds"] = inbounds
+	if opts.DebugLogs {
+		cfg["log"] = map[string]any{"loglevel": "debug"}
+	}
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
@@ -138,7 +168,9 @@ func buildProxyOutbound(node ServerNode) (map[string]any, error) {
 			"id":         node.UUID,
 			"encryption": enc,
 		}
-		if node.Flow != "" {
+		netType := normalizeNetwork(node.Network)
+		secType := strings.ToLower(strings.TrimSpace(node.Security))
+		if node.Flow != "" && netType == "tcp" && (secType == "tls" || secType == "reality") {
 			user["flow"] = node.Flow
 		}
 		settings = map[string]any{
@@ -238,8 +270,10 @@ func buildStreamSettings(node ServerNode) map[string]any {
 	case "tls":
 		sni := firstNonEmpty(node.SNI, node.HostHeader, node.Host)
 		tlsSettings := map[string]any{
-			"serverName":    sni,
-			"allowInsecure": node.AllowInsecure,
+			"serverName": sni,
+		}
+		if node.PinnedPeerCertSha256 != "" {
+			tlsSettings["pinnedPeerCertSha256"] = node.PinnedPeerCertSha256
 		}
 		if node.Fingerprint != "" {
 			tlsSettings["fingerprint"] = node.Fingerprint
@@ -266,6 +300,13 @@ func buildStreamSettings(node ServerNode) map[string]any {
 	switch network {
 	case "ws":
 		path := firstNonEmpty(node.Path, "/")
+		if node.EarlyData > 0 && !strings.Contains(path, "ed=") {
+			sep := "?"
+			if strings.Contains(path, "?") {
+				sep = "&"
+			}
+			path = fmt.Sprintf("%s%sed=%d", path, sep, node.EarlyData)
+		}
 		ws := map[string]any{
 			"path": path,
 		}
@@ -279,6 +320,9 @@ func buildStreamSettings(node ServerNode) map[string]any {
 		}
 		if strings.EqualFold(node.GRPCMode, "multi") {
 			grpc["multiMode"] = true
+		}
+		if node.Authority != "" {
+			grpc["authority"] = node.Authority
 		}
 		stream["grpcSettings"] = grpc
 	case "httpupgrade":
@@ -296,15 +340,30 @@ func buildStreamSettings(node ServerNode) map[string]any {
 		if node.HostHeader != "" {
 			xh["host"] = node.HostHeader
 		}
+		if node.XHTTPMode != "" {
+			xh["mode"] = node.XHTTPMode
+		}
 		stream["xhttpSettings"] = xh
 	case "tcp":
 		if strings.EqualFold(node.HeaderType, "http") {
-			tcp := map[string]any{
-				"header": map[string]any{
-					"type": "http",
-				},
+			header := map[string]any{
+				"type": "http",
 			}
-			stream["tcpSettings"] = tcp
+			if node.HostHeader != "" || node.Path != "" {
+				req := map[string]any{}
+				if node.Path != "" {
+					req["path"] = []string{node.Path}
+				}
+				if node.HostHeader != "" {
+					req["headers"] = map[string]any{
+						"Host": []string{node.HostHeader},
+					}
+				}
+				header["request"] = req
+			}
+			stream["tcpSettings"] = map[string]any{
+				"header": header,
+			}
 		}
 	}
 

@@ -15,7 +15,7 @@ func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	store := state.NewStoreWithDir(t.TempDir())
 	mgr := engine.NewManager()
-	return NewServer("0.1.0", mgr, store, nil)
+	return NewServer("0.2.0", mgr, store, nil)
 }
 
 func TestAPIHealthAndStatus(t *testing.T) {
@@ -32,7 +32,7 @@ func TestAPIHealthAndStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
 		t.Fatalf("unmarshal health: %v", err)
 	}
-	if health["ok"] != true || health["version"] != "0.1.0" {
+	if health["ok"] != true || health["version"] != "0.2.0" {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
@@ -86,5 +86,20 @@ func TestAPISubscriptionValidationAndParsing(t *testing.T) {
 	srv.Handler().ServeHTTP(recIP, reqIP)
 	if recIP.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on /api/ip while disconnected, got %d", recIP.Code)
+	}
+
+	// 6. Обновление настроек directRu и debugLogs
+	recSet := httptest.NewRecorder()
+	reqSet := httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"directRu":false,"debugLogs":true}`))
+	srv.Handler().ServeHTTP(recSet, reqSet)
+	if recSet.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/settings, got %d: %s", recSet.Code, recSet.Body.String())
+	}
+	var setResp map[string]any
+	if err := json.Unmarshal(recSet.Body.Bytes(), &setResp); err != nil {
+		t.Fatalf("unmarshal settings response: %v", err)
+	}
+	if setResp["directRu"] != false || setResp["debugLogs"] != true {
+		t.Fatalf("unexpected settings response: %+v", setResp)
 	}
 }

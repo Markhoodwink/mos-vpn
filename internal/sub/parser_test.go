@@ -3,6 +3,7 @@ package sub
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -145,4 +146,94 @@ func TestParseDirectXrayJSON(t *testing.T) {
 		t.Fatalf("unexpected raw node: %+v", nodes)
 	}
 	assertValidXrayConfig(t, nodes[0], "")
+}
+
+func assertValidXrayConfigWithOptions(t *testing.T, node ServerNode, subHost string, opts BuildOptions) []byte {
+	t.Helper()
+	cfgBytes, err := BuildXrayConfigWithOptions(node, subHost, opts)
+	if err != nil {
+		t.Fatalf("BuildXrayConfigWithOptions(%s) error: %v", node.Name, err)
+	}
+	if _, err := core.LoadConfig("json", bytes.NewReader(cfgBytes)); err != nil {
+		t.Fatalf("xray core.LoadConfig(%s) error: %v\nJSON:\n%s", node.Name, err, string(cfgBytes))
+	}
+	return cfgBytes
+}
+
+func TestParseAndBuildGRPCWithPCSAndStrippedFlow(t *testing.T) {
+	pcs := "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+	uri := "vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?encryption=none&flow=xtls-rprx-vision&security=tls&sni=cdn.example.net&fp=edge&type=grpc&serviceName=x5.lk.v1.AccountService&mode=multi&authority=grpc.example.net&pcs=" + strings.ReplaceAll(pcs, ":", "%3A") + "#GRPC-PCS"
+	nodes, err := ParseInput(uri)
+	if err != nil {
+		t.Fatalf("ParseInput error: %v", err)
+	}
+	n := nodes[0]
+	if n.Flow != "" {
+		t.Fatalf("expected flow to be stripped on grpc, got %q", n.Flow)
+	}
+	if n.PinnedPeerCertSha256 != pcs {
+		t.Fatalf("expected pcs %q, got %q", pcs, n.PinnedPeerCertSha256)
+	}
+	if n.SNI != "cdn.example.net" || n.Authority != "grpc.example.net" || n.GRPCMode != "multi" {
+		t.Fatalf("unexpected grpc fields: %+v", n)
+	}
+	cfgBytes := assertValidXrayConfigWithOptions(t, n, "", BuildOptions{DirectRU: true})
+	if !strings.Contains(string(cfgBytes), `"pinnedPeerCertSha256"`) || !strings.Contains(string(cfgBytes), `"multiMode": true`) {
+		t.Fatalf("expected pinnedPeerCertSha256 and multiMode in config:\n%s", string(cfgBytes))
+	}
+}
+
+func TestParseAliasesAndXHTTPAndWS(t *testing.T) {
+	wsURI := "vless://11111111-2222-3333-4444-555555555555@198.51.100.20:443?security=tls&insecure=1&serverName=sni.example.org&type=ws&path=%2Fws&host=cdn.example.org&ed=2048&flow=xtls-rprx-vision#WS-ED"
+	xhttpURI := "vless://11111111-2222-3333-4444-555555555555@198.51.100.21:443?security=reality&pbk=" + testRealityPBK + "&sid=0102&sni=example.com&type=xhttp&path=%2Fxh&mode=packet-up#XHTTP"
+	tcpHTTPURI := "vless://11111111-2222-3333-4444-555555555555@198.51.100.22:80?security=none&type=tcp&headerType=http&host=fake.example.com&path=%2Flogin#TCP-HTTP"
+
+	nodes, err := ParseInput(wsURI + "\n" + xhttpURI + "\n" + tcpHTTPURI)
+	if err != nil {
+		t.Fatalf("ParseInput error: %v", err)
+	}
+	if len(nodes) != 3 {
+		t.Fatalf("expected 3 nodes, got %d", len(nodes))
+	}
+
+	if !nodes[0].AllowInsecure || nodes[0].SNI != "sni.example.org" || nodes[0].Flow != "" || nodes[0].EarlyData != 2048 {
+		t.Fatalf("unexpected WS node: %+v", nodes[0])
+	}
+	wsCfg := assertValidXrayConfigWithOptions(t, nodes[0], "", BuildOptions{DirectRU: true})
+	if !strings.Contains(string(wsCfg), "/ws?ed=2048") {
+		t.Fatalf("expected /ws?ed=2048 in ws config")
+	}
+
+	if nodes[1].Fingerprint != "chrome" || nodes[1].XHTTPMode != "packet-up" {
+		t.Fatalf("unexpected XHTTP node: %+v", nodes[1])
+	}
+	assertValidXrayConfigWithOptions(t, nodes[1], "", BuildOptions{DirectRU: true})
+
+	assertValidXrayConfigWithOptions(t, nodes[2], "", BuildOptions{DirectRU: false})
+}
+
+func TestDirectRURoutingRulePresent(t *testing.T) {
+	node := ServerNode{
+		ID:       "ru-test",
+		Name:     "RU-Test",
+		Protocol: "vless",
+		Host:     "198.51.100.30",
+		Port:     443,
+		UUID:     "11111111-2222-3333-4444-555555555555",
+		Network:  "tcp",
+		Security: "tls",
+		SNI:      "example.com",
+	}
+	cfgBytes := assertValidXrayConfigWithOptions(t, node, "", BuildOptions{DirectRU: true, DebugLogs: true})
+
+	var cfg map[string]any
+	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
+		t.Fatalf("unmarshal config: %v", err)
+	}
+	rawStr := string(cfgBytes)
+	for _, want := range []string{"domain:ru", "domain:xn--p1ai", "domain:mos.ru", "domain:gosuslugi.ru", `"loglevel": "debug"`} {
+		if !strings.Contains(rawStr, want) {
+			t.Fatalf("expected %s in generated config", want)
+		}
+	}
 }

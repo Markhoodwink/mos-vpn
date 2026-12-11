@@ -40,6 +40,7 @@ func NewServer(version string, eng *engine.Manager, store *state.Store, onExit f
 		engine:  eng,
 		store:   store,
 		onExit:  onExit,
+		state:   state.AppState{DirectRU: true},
 		mux:     http.NewServeMux(),
 	}
 
@@ -89,6 +90,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/connect", s.handleConnect)
 	s.mux.HandleFunc("POST /api/disconnect", s.handleDisconnect)
 	s.mux.HandleFunc("POST /api/sysproxy", s.handleSysProxy)
+	s.mux.HandleFunc("POST /api/settings", s.handleSettings)
 	s.mux.HandleFunc("GET /api/ip", s.handleIP)
 	s.mux.HandleFunc("POST /api/launch-browser", s.handleLaunchBrowser)
 	s.mux.HandleFunc("GET /api/logs", s.handleLogs)
@@ -135,6 +137,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"servers":           st.Servers,
 		"selectedServerId":  st.SelectedServerID,
 		"sysProxyEnabled":   st.SysProxyEnabled,
+		"directRu":          st.DirectRU,
+		"debugLogs":         st.DebugLogs,
 		"sysProxySupported": sysproxy.IsSupported(),
 		"sysProxyLabel":     sysproxy.PlatformLabel(),
 	})
@@ -263,6 +267,10 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	subHost := s.state.SubscriptionHost
 	sysProxyWanted := s.state.SysProxyEnabled
+	opts := sub.BuildOptions{
+		DirectRU:  s.state.DirectRU,
+		DebugLogs: s.state.DebugLogs,
+	}
 	s.mu.Unlock()
 
 	if selected == nil {
@@ -270,7 +278,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.engine.Start(*selected, subHost); err != nil {
+	if err := s.engine.StartWithOptions(*selected, subHost, opts); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -375,6 +383,53 @@ func (s *Server) handleSysProxy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":              true,
 		"sysProxyEnabled": req.Enabled,
+	})
+}
+
+func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		DirectRU  *bool `json:"directRu"`
+		DebugLogs *bool `json:"debugLogs"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Некорректный формат запроса")
+		return
+	}
+
+	s.mu.Lock()
+	if req.DirectRU != nil {
+		s.state.DirectRU = *req.DirectRU
+	}
+	if req.DebugLogs != nil {
+		s.state.DebugLogs = *req.DebugLogs
+	}
+	stCopy := s.state
+	s.mu.Unlock()
+
+	if s.store != nil {
+		_ = s.store.Save(stCopy)
+	}
+
+	restarted := false
+	engStatus := s.engine.Status()
+	if engStatus.Connected && engStatus.ActiveServer != nil {
+		opts := sub.BuildOptions{
+			DirectRU:  stCopy.DirectRU,
+			DebugLogs: stCopy.DebugLogs,
+		}
+		if err := s.engine.StartWithOptions(*engStatus.ActiveServer, stCopy.SubscriptionHost, opts); err != nil {
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("Настройки сохранены, но не удалось перезапустить ядро Xray: %v", err))
+			return
+		}
+		restarted = true
+	}
+
+	s.engine.AddLog("info", fmt.Sprintf("Настройки обновлены: обход .ru/.рф=%v, подробные логи=%v", stCopy.DirectRU, stCopy.DebugLogs))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"directRu":  stCopy.DirectRU,
+		"debugLogs": stCopy.DebugLogs,
+		"restarted": restarted,
 	})
 }
 

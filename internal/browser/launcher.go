@@ -34,11 +34,10 @@ func LaunchWithProxy(httpProxyAddr string) (string, error) {
 	proxyArg := fmt.Sprintf("--proxy-server=http://%s", strings.TrimSpace(httpProxyAddr))
 	args := []string{
 		proxyArg,
-		"--proxy-bypass-list=localhost;127.0.0.1",
+		"--proxy-bypass-list=localhost;127.0.0.1;*.local",
 		"--user-data-dir=" + profileDir,
 		"--no-first-run",
 		"--no-default-browser-check",
-		"about:blank",
 	}
 
 	cmd := exec.Command(binPath, args...)

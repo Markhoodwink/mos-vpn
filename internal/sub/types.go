@@ -27,14 +27,18 @@ type ServerNode struct {
 	Security      string          `json:"security,omitempty"`      // none, tls, reality
 	SNI           string          `json:"sni,omitempty"`
 	Fingerprint   string          `json:"fingerprint,omitempty"`
-	ALPN          []string        `json:"alpn,omitempty"`
-	AllowInsecure bool            `json:"allowInsecure,omitempty"`
-	PublicKey     string          `json:"publicKey,omitempty"`
-	ShortID       string          `json:"shortId,omitempty"`
-	SpiderX       string          `json:"spiderX,omitempty"`
-	Path          string          `json:"path,omitempty"`
-	HostHeader    string          `json:"hostHeader,omitempty"`
-	ServiceName   string          `json:"serviceName,omitempty"`
-	GRPCMode      string          `json:"grpcMode,omitempty"`
-	HeaderType    string          `json:"headerType,omitempty"`
+	ALPN                 []string        `json:"alpn,omitempty"`
+	AllowInsecure        bool            `json:"allowInsecure,omitempty"`
+	PinnedPeerCertSha256 string          `json:"pinnedPeerCertSha256,omitempty"`
+	PublicKey            string          `json:"publicKey,omitempty"`
+	ShortID              string          `json:"shortId,omitempty"`
+	SpiderX              string          `json:"spiderX,omitempty"`
+	Path                 string          `json:"path,omitempty"`
+	HostHeader           string          `json:"hostHeader,omitempty"`
+	ServiceName          string          `json:"serviceName,omitempty"`
+	GRPCMode             string          `json:"grpcMode,omitempty"`
+	Authority            string          `json:"authority,omitempty"`
+	XHTTPMode            string          `json:"xhttpMode,omitempty"`
+	EarlyData            int             `json:"earlyData,omitempty"`
+	HeaderType           string          `json:"headerType,omitempty"`
 }
