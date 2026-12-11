@@ -63,11 +63,11 @@ jobs:
             dist/mos-vpn-linux-amd64
             dist/mos-vpn-windows-amd64.exe
 
-      - name: Публикация GitHub Release v0.2.0
+      - name: Публикация GitHub Release v0.2.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.0
-          name: MOS-VPN v0.2.0
+          tag_name: v0.2.1
+          name: MOS-VPN v0.2.1
           body_path: CHANGELOG.md
           files: |
             dist/mos-vpn-linux-amd64
@@ -77,10 +77,10 @@ jobs:
         if: always()
         run: |
           if [ "${{ job.status }}" = "success" ]; then
-            MSG="GitHub Actions: MOS-VPN v0.2.0 успешно собран, статическая линковка и smoke-тест пройдены, релиз опубликован."
+            MSG="GitHub Actions: MOS-VPN v0.2.1 успешно собран, статическая линковка и smoke-тест пройдены, релиз опубликован."
             PRIO="default"
           else
-            MSG="GitHub Actions: ошибка при сборке или проверке MOS-VPN v0.2.0 (статус: ${{ job.status }})."
+            MSG="GitHub Actions: ошибка при сборке или проверке MOS-VPN v0.2.1 (статус: ${{ job.status }})."
             PRIO="high"
           fi
           curl -fsS -H "Title: MOS-VPN CI" -H "Priority: ${PRIO}" -d "${MSG}" https://ntfy.sh/agent_work || true

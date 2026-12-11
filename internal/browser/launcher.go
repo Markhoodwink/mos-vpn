@@ -19,8 +19,8 @@ func CleanupProfile() error {
 	return os.RemoveAll(TempProfileDir())
 }
 
-// LaunchWithProxy запускает изолированный Chromium-браузер, направленный через локальный HTTP-прокси.
-func LaunchWithProxy(httpProxyAddr string) (string, error) {
+// LaunchWithProxy запускает изолированный Chromium-браузер через локальный SOCKS5-прокси без утечек DNS и QUIC.
+func LaunchWithProxy(socksProxyAddr string) (string, error) {
 	binPath, label := findBrowserBinary()
 	if binPath == "" {
 		return "", fmt.Errorf("не найден совместимый браузер (Chrome, Chromium, Яндекс Браузер или Edge)")
@@ -31,10 +31,12 @@ func LaunchWithProxy(httpProxyAddr string) (string, error) {
 		return "", fmt.Errorf("не удалось создать временный профиль браузера: %w", err)
 	}
 
-	proxyArg := fmt.Sprintf("--proxy-server=http://%s", strings.TrimSpace(httpProxyAddr))
+	proxyArg := fmt.Sprintf("--proxy-server=socks5://%s", strings.TrimSpace(socksProxyAddr))
 	args := []string{
 		proxyArg,
+		"--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
 		"--proxy-bypass-list=localhost;127.0.0.1;*.local",
+		"--disable-quic",
 		"--user-data-dir=" + profileDir,
 		"--no-first-run",
 		"--no-default-browser-check",

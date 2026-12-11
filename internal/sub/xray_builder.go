@@ -48,6 +48,10 @@ func BuildXrayConfigWithOptions(node ServerNode, subHost string, opts BuildOptio
 			"tag":      "direct",
 			"protocol": "freedom",
 		},
+		{
+			"tag":      "block",
+			"protocol": "blackhole",
+		},
 	}
 
 	rules := []map[string]any{
@@ -82,6 +86,15 @@ func BuildXrayConfigWithOptions(node ServerNode, subHost string, opts BuildOptio
 			"outboundTag": "direct",
 		})
 	}
+
+	// Блокируем QUIC (UDP:443), чтобы браузеры сразу переключались на TCP/HTTP2 поверх VLESS
+	// и не зависали при воспроизведении YouTube Shorts.
+	rules = append(rules, map[string]any{
+		"type":        "field",
+		"network":     "udp",
+		"port":        "443",
+		"outboundTag": "block",
+	})
 
 	rules = append(rules, map[string]any{
 		"type":        "field",

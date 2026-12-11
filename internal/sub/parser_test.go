@@ -237,3 +237,69 @@ func TestDirectRURoutingRulePresent(t *testing.T) {
 		}
 	}
 }
+
+func TestQUICBlockRuleAndDomainStrategyAsIs(t *testing.T) {
+	node := ServerNode{
+		ID:       "quic-test",
+		Name:     "QUIC-Test",
+		Protocol: "vless",
+		Host:     "198.51.100.31",
+		Port:     443,
+		UUID:     "11111111-2222-3333-4444-555555555555",
+		Network:  "tcp",
+		Security: "tls",
+		SNI:      "example.com",
+	}
+	cfgBytes := assertValidXrayConfigWithOptions(t, node, "", BuildOptions{})
+
+	var cfg struct {
+		Outbounds []struct {
+			Tag      string `json:"tag"`
+			Protocol string `json:"protocol"`
+		} `json:"outbounds"`
+		Routing struct {
+			DomainStrategy string `json:"domainStrategy"`
+			Rules          []struct {
+				Type        string `json:"type"`
+				Network     string `json:"network"`
+				Port        string `json:"port"`
+				OutboundTag string `json:"outboundTag"`
+			} `json:"rules"`
+		} `json:"routing"`
+	}
+	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
+		t.Fatalf("unmarshal config: %v", err)
+	}
+
+	if cfg.Routing.DomainStrategy != "AsIs" {
+		t.Fatalf("expected routing.domainStrategy=AsIs, got %q", cfg.Routing.DomainStrategy)
+	}
+
+	hasBlockOutbound := false
+	for _, ob := range cfg.Outbounds {
+		if ob.Tag == "block" && ob.Protocol == "blackhole" {
+			hasBlockOutbound = true
+			break
+		}
+	}
+	if !hasBlockOutbound {
+		t.Fatalf("expected blackhole outbound with tag=block in outbounds: %+v", cfg.Outbounds)
+	}
+
+	blockIdx := -1
+	proxyIdx := -1
+	for i, rule := range cfg.Routing.Rules {
+		if rule.OutboundTag == "block" && rule.Network == "udp" && rule.Port == "443" {
+			blockIdx = i
+		}
+		if rule.OutboundTag == "proxy" && rule.Network == "tcp,udp" {
+			proxyIdx = i
+		}
+	}
+	if blockIdx == -1 {
+		t.Fatalf("expected UDP:443 block rule in routing.rules: %+v", cfg.Routing.Rules)
+	}
+	if proxyIdx == -1 || blockIdx > proxyIdx {
+		t.Fatalf("expected QUIC block rule (idx=%d) before proxy fallback rule (idx=%d)", blockIdx, proxyIdx)
+	}
+}

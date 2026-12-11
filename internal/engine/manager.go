@@ -62,7 +62,8 @@ func (m *Manager) AddLog(level, msg string) {
 	m.addLogLocked(level, msg)
 }
 
-func (m *Manager) setDebugLogs(enabled bool) {
+// SetDebugLogs переключает уровень детализации логов Xray в буфере веб-панели.
+func (m *Manager) SetDebugLogs(enabled bool) {
 	m.logsMu.Lock()
 	m.debugLogs = enabled
 	m.logsMu.Unlock()
@@ -109,7 +110,7 @@ func (m *Manager) StartWithOptions(node sub.ServerNode, subHost string, opts sub
 		m.AddLog("info", "Предыдущее подключение остановлено перед переключением")
 	}
 
-	m.setDebugLogs(opts.DebugLogs)
+	m.SetDebugLogs(opts.DebugLogs)
 
 	cfgBytes, err := sub.BuildXrayConfigWithOptions(node, subHost, opts)
 	if err != nil {
@@ -179,29 +180,12 @@ func (h *managerLogHandler) Handle(msg xlog.Message) {
 
 	h.mgr.logsMu.Lock()
 	debugEnabled := h.mgr.debugLogs
-	if level == "debug" && !debugEnabled {
+	if !debugEnabled && (level == "info" || level == "debug") {
 		h.mgr.logsMu.Unlock()
 		return
-	}
-	if level == "info" && !debugEnabled && !isImportantXrayMessage(text) {
-		h.mgr.logsMu.Unlock()
-		return
-	}
-	if isImportantXrayMessage(text) && level == "info" {
-		level = "warn"
 	}
 	h.mgr.addLogLocked(level, "[Xray] "+text)
 	h.mgr.logsMu.Unlock()
-}
-
-func isImportantXrayMessage(text string) bool {
-	lower := strings.ToLower(text)
-	for _, kw := range []string{"failed", "error", "tls:", "x509:", "rejected", "unavailable", "closed", "timeout", "eof"} {
-		if strings.Contains(lower, kw) {
-			return true
-		}
-	}
-	return false
 }
 
 // Stop останавливает активный экземпляр Xray-core.

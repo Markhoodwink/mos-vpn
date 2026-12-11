@@ -15,7 +15,7 @@ func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	store := state.NewStoreWithDir(t.TempDir())
 	mgr := engine.NewManager()
-	return NewServer("0.2.0", mgr, store, nil)
+	return NewServer("0.2.1", mgr, store, nil)
 }
 
 func TestAPIHealthAndStatus(t *testing.T) {
@@ -32,7 +32,7 @@ func TestAPIHealthAndStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
 		t.Fatalf("unmarshal health: %v", err)
 	}
-	if health["ok"] != true || health["version"] != "0.2.0" {
+	if health["ok"] != true || health["version"] != "0.2.1" {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 

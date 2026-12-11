@@ -397,12 +397,14 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
+	prevDirectRU := s.state.DirectRU
 	if req.DirectRU != nil {
 		s.state.DirectRU = *req.DirectRU
 	}
 	if req.DebugLogs != nil {
 		s.state.DebugLogs = *req.DebugLogs
 	}
+	directRUChanged := s.state.DirectRU != prevDirectRU
 	stCopy := s.state
 	s.mu.Unlock()
 
@@ -410,9 +412,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.Save(stCopy)
 	}
 
+	s.engine.SetDebugLogs(stCopy.DebugLogs)
+
 	restarted := false
 	engStatus := s.engine.Status()
-	if engStatus.Connected && engStatus.ActiveServer != nil {
+	if engStatus.Connected && engStatus.ActiveServer != nil && directRUChanged {
 		opts := sub.BuildOptions{
 			DirectRU:  stCopy.DirectRU,
 			DebugLogs: stCopy.DebugLogs,
@@ -462,19 +466,19 @@ func (s *Server) handleLaunchBrowser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpAddr := fmt.Sprintf("%s:%d", sub.HTTPProxyAddr, sub.HTTPProxyPort)
-	label, err := browser.LaunchWithProxy(httpAddr)
+	socksAddr := fmt.Sprintf("%s:%d", sub.SOCKSProxyAddr, sub.SOCKSProxyPort)
+	label, err := browser.LaunchWithProxy(socksAddr)
 	if err != nil {
 		s.engine.AddLog("error", err.Error())
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	s.engine.AddLog("info", fmt.Sprintf("Запущен изолированный браузер %s через %s", label, httpAddr))
+	s.engine.AddLog("info", fmt.Sprintf("Запущен изолированный браузер %s через SOCKS5 %s", label, socksAddr))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"browser": label,
-		"message": fmt.Sprintf("Браузер %s запущен с прокси %s и временным профилем", label, httpAddr),
+		"message": fmt.Sprintf("Браузер %s запущен через SOCKS5 %s с временным профилем", label, socksAddr),
 	})
 }
 
