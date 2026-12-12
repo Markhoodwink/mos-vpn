@@ -10,6 +10,8 @@
     searchQuery: "",
     filterMode: "all",
     logsOpen: false,
+    rawLogsText: "",
+    alertTimer: null,
   };
 
   const els = {
@@ -17,7 +19,10 @@
     httpBadge: document.getElementById("httpBadge"),
     socksBadge: document.getElementById("socksBadge"),
     statusPill: document.getElementById("statusPill"),
+    statusText: document.getElementById("statusText"),
     alertBox: document.getElementById("alertBox"),
+    alertText: document.getElementById("alertText"),
+    alertCloseBtn: document.getElementById("alertCloseBtn"),
     subInput: document.getElementById("subInput"),
     loadSubBtn: document.getElementById("loadSubBtn"),
     serverCount: document.getElementById("serverCount"),
@@ -25,15 +30,20 @@
     filterChips: document.getElementById("filterChips"),
     serverList: document.getElementById("serverList"),
     pingBtn: document.getElementById("pingBtn"),
+    pingBtnText: document.getElementById("pingBtnText"),
     activeNodeLabel: document.getElementById("activeNodeLabel"),
+    activeNodeProto: document.getElementById("activeNodeProto"),
     connectBtn: document.getElementById("connectBtn"),
     launchBrowserBtn: document.getElementById("launchBrowserBtn"),
     checkIpBtn: document.getElementById("checkIpBtn"),
+    checkIpBtnText: document.getElementById("checkIpBtnText"),
     sysProxyToggle: document.getElementById("sysProxyToggle"),
     sysProxyLabel: document.getElementById("sysProxyLabel"),
     directRuToggle: document.getElementById("directRuToggle"),
     ipBox: document.getElementById("ipBox"),
+    ipBoxText: document.getElementById("ipBoxText"),
     toggleLogsBtn: document.getElementById("toggleLogsBtn"),
+    toggleLogsBtnText: document.getElementById("toggleLogsBtnText"),
     logsPanel: document.getElementById("logsPanel"),
     logsPre: document.getElementById("logsPre"),
     debugLogsToggle: document.getElementById("debugLogsToggle"),
@@ -46,13 +56,27 @@
   };
 
   function showAlert(msg, kind = "info") {
+    if (state.alertTimer) {
+      clearTimeout(state.alertTimer);
+      state.alertTimer = null;
+    }
     if (!msg) {
       els.alertBox.classList.add("hidden");
-      els.alertBox.textContent = "";
+      els.alertText.textContent = "";
       return;
     }
-    els.alertBox.textContent = msg;
+    els.alertText.textContent = msg;
     els.alertBox.className = `alert ${kind === "error" ? "alert-error" : "alert-info"}`;
+    if (kind !== "error") {
+      state.alertTimer = setTimeout(() => {
+        els.alertBox.classList.add("hidden");
+      }, 5000);
+    }
+  }
+
+  function setIPStamp(mode, text) {
+    els.ipBox.className = `ip-stamp ${mode}`;
+    els.ipBoxText.textContent = text;
   }
 
   async function api(path, options = {}) {
@@ -69,24 +93,33 @@
 
   function renderStatus() {
     if (state.connected) {
-      els.statusPill.textContent = "Подключён";
-      els.statusPill.className = "status-pill status-on";
-      els.connectBtn.textContent = "Отключить";
+      els.statusText.textContent = "В СЕТИ";
+      els.statusPill.className = "status-stamp status-on";
+      els.connectBtn.textContent = "ОТКЛЮЧИТЬ";
       els.connectBtn.classList.add("connected");
     } else {
-      els.statusPill.textContent = "Отключён";
-      els.statusPill.className = "status-pill status-off";
-      els.connectBtn.textContent = "Подключить";
+      els.statusText.textContent = "ОТКЛЮЧЁН";
+      els.statusPill.className = "status-stamp status-off";
+      els.connectBtn.textContent = "ПОДКЛЮЧИТЬ";
       els.connectBtn.classList.remove("connected");
+      if (els.ipBox.classList.contains("ip-ok") || els.ipBox.classList.contains("ip-loading")) {
+        setIPStamp("ip-idle", "Отключён — нажмите «Подключить»");
+      }
     }
     els.sysProxyToggle.checked = state.sysProxyEnabled;
     els.directRuToggle.checked = state.directRu;
     els.debugLogsToggle.checked = state.debugLogs;
 
     const sel = state.servers.find((s) => s.id === state.selectedServerId);
-    els.activeNodeLabel.textContent = sel
-      ? `Выбран: ${sel.name} (${sel.protocol.toUpperCase()})`
-      : "Сервер не выбран";
+    if (sel) {
+      els.activeNodeLabel.textContent = sel.name || `${sel.host}:${sel.port}`;
+      const net = (sel.network || "TCP").toUpperCase();
+      const sec = (sel.security || "NONE").toUpperCase();
+      els.activeNodeProto.textContent = `${sel.protocol.toUpperCase()} • ${net}/${sec}`;
+    } else {
+      els.activeNodeLabel.textContent = "Сервер не выбран";
+      els.activeNodeProto.textContent = "—";
+    }
   }
 
   function getFilteredAndSortedServers() {
@@ -127,6 +160,7 @@
   }
 
   function renderServers() {
+    const prevScrollTop = els.serverList.scrollTop;
     const visible = getFilteredAndSortedServers();
     els.serverCount.textContent =
       visible.length === state.servers.length
@@ -152,12 +186,13 @@
       return;
     }
 
-    let selectedEl = null;
+    const frag = document.createDocumentFragment();
     for (const srv of visible) {
       const btn = document.createElement("button");
       btn.type = "button";
       const isSelected = srv.id === state.selectedServerId;
       btn.className = `server-item${isSelected ? " selected" : ""}`;
+      btn.setAttribute("aria-pressed", String(isSelected));
       btn.addEventListener("click", () => {
         state.selectedServerId = srv.id;
         renderServers();
@@ -174,7 +209,7 @@
       meta.className = "server-meta";
       const netLabel = srv.network ? srv.network.toUpperCase() : "TCP";
       const secLabel = srv.security ? srv.security.toUpperCase() : "NONE";
-      meta.textContent = `${srv.protocol.toUpperCase()} • ${srv.host}:${srv.port} • ${netLabel}/${secLabel}`;
+      meta.textContent = `${srv.protocol.toUpperCase()} • ${netLabel}/${secLabel} • ${srv.host}:${srv.port}`;
 
       main.appendChild(name);
       main.appendChild(meta);
@@ -187,7 +222,7 @@
       } else if (!pingInfo.reachable) {
         ping.className = "ping-badge ping-bad";
         ping.textContent = "Недоступен";
-      } else if (pingInfo.latencyMs < 150) {
+      } else if (pingInfo.latencyMs < 80) {
         ping.className = "ping-badge ping-fast";
         ping.textContent = `${pingInfo.latencyMs} мс`;
       } else {
@@ -197,15 +232,61 @@
 
       btn.appendChild(main);
       btn.appendChild(ping);
-      els.serverList.appendChild(btn);
-      if (isSelected) selectedEl = btn;
+      frag.appendChild(btn);
     }
 
-    if (selectedEl) {
-      selectedEl.scrollIntoView({ block: "nearest" });
-    }
+    els.serverList.appendChild(frag);
+    els.serverList.scrollTop = prevScrollTop;
 
     renderStatus();
+  }
+
+  function renderLogs(logs) {
+    els.logsPre.innerHTML = "";
+    if (!logs || !logs.length) {
+      state.rawLogsText = "Журнал пуст.";
+      els.logsPre.textContent = state.rawLogsText;
+      return;
+    }
+
+    const rawLines = [];
+    const frag = document.createDocumentFragment();
+    for (const l of logs) {
+      const lvl = (l.level || "info").toLowerCase();
+      const lvlUpper = lvl.toUpperCase();
+      rawLines.push(`[${l.time}] [${lvlUpper}] ${l.message}`);
+
+      const row = document.createElement("span");
+      row.className = "log-line";
+
+      const timeSpan = document.createElement("span");
+      timeSpan.className = "log-time";
+      timeSpan.textContent = `[${l.time}] `;
+
+      const lvlSpan = document.createElement("span");
+      const lvlClass =
+        lvl === "error"
+          ? "log-lvl-error"
+          : lvl === "warn" || lvl === "warning"
+            ? "log-lvl-warn"
+            : lvl === "debug"
+              ? "log-lvl-debug"
+              : "log-lvl-info";
+      lvlSpan.className = lvlClass;
+      lvlSpan.textContent = `[${lvlUpper}] `;
+
+      const msgSpan = document.createElement("span");
+      msgSpan.textContent = l.message;
+
+      row.appendChild(timeSpan);
+      row.appendChild(lvlSpan);
+      row.appendChild(msgSpan);
+      frag.appendChild(row);
+    }
+
+    state.rawLogsText = rawLines.join("\n");
+    els.logsPre.appendChild(frag);
+    els.logsPre.scrollTop = els.logsPre.scrollHeight;
   }
 
   async function refreshStatus() {
@@ -217,8 +298,14 @@
     state.directRu = data.directRu !== undefined ? Boolean(data.directRu) : true;
     state.debugLogs = Boolean(data.debugLogs);
     if (data.version) els.versionTag.textContent = `v${data.version}`;
-    if (data.httpProxy) els.httpBadge.textContent = `HTTP ${data.httpProxy}`;
-    if (data.socksProxy) els.socksBadge.textContent = `SOCKS5 ${data.socksProxy}`;
+    if (data.httpProxy) {
+      els.httpBadge.textContent = `HTTP ${data.httpProxy}`;
+      els.httpBadge.dataset.addr = data.httpProxy;
+    }
+    if (data.socksProxy) {
+      els.socksBadge.textContent = `SOCKS5 ${data.socksProxy}`;
+      els.socksBadge.dataset.addr = data.socksProxy;
+    }
     if (data.sysProxyLabel) els.sysProxyLabel.textContent = data.sysProxyLabel;
     if (data.subscriptionUrl && !els.subInput.value) {
       els.subInput.value = data.subscriptionUrl;
@@ -228,10 +315,22 @@
 
   async function refreshLogs() {
     const data = await api("/api/logs");
-    const lines = (data.logs || []).map((l) => `[${l.time}] [${l.level.toUpperCase()}] ${l.message}`);
-    els.logsPre.textContent = lines.join("\n") || "Журнал пуст.";
-    els.logsPre.scrollTop = els.logsPre.scrollHeight;
+    renderLogs(data.logs || []);
   }
+
+  async function copyProxyAddress(badgeEl, label) {
+    const addr = badgeEl.dataset.addr || badgeEl.textContent.replace(/^(HTTP|SOCKS5)\s+/, "");
+    try {
+      await navigator.clipboard.writeText(addr);
+      showAlert(`Скопирован адрес ${label}: ${addr}`, "info");
+    } catch {
+      showAlert(`Адрес ${label}: ${addr}`, "info");
+    }
+  }
+
+  els.httpBadge.addEventListener("click", () => copyProxyAddress(els.httpBadge, "HTTP-прокси"));
+  els.socksBadge.addEventListener("click", () => copyProxyAddress(els.socksBadge, "SOCKS5-прокси"));
+  els.alertCloseBtn.addEventListener("click", () => showAlert(""));
 
   els.loadSubBtn.addEventListener("click", async () => {
     const input = els.subInput.value.trim();
@@ -257,7 +356,7 @@
 
   els.pingBtn.addEventListener("click", async () => {
     els.pingBtn.disabled = true;
-    els.pingBtn.textContent = "Проверка...";
+    els.pingBtnText.textContent = "Проверка...";
     try {
       const data = await api("/api/ping", { method: "POST", body: "{}" });
       const map = {};
@@ -271,7 +370,7 @@
       showAlert(err.message, "error");
     } finally {
       els.pingBtn.disabled = false;
-      els.pingBtn.textContent = "Проверить пинг";
+      els.pingBtnText.textContent = "Проверить пинг";
     }
   });
 
@@ -293,24 +392,24 @@
   async function verifyTunnelIP(silent = false) {
     if (!state.connected) return;
     els.checkIpBtn.disabled = true;
-    els.checkIpBtn.textContent = "Проверяем IP...";
-    els.ipBox.className = "ip-box ip-loading";
-    els.ipBox.textContent = "Проверяем прохождение трафика через VPN-туннель...";
+    els.checkIpBtnText.textContent = "Проверяем...";
+    setIPStamp("ip-loading", "Проверяем прохождение трафика через VPN...");
     try {
       const data = await api("/api/ip");
       const info = data.info;
       const loc = [info.country, info.city].filter(Boolean).join(", ");
-      els.ipBox.className = "ip-box";
-      els.ipBox.textContent = `Туннель работает • Внешний IP: ${info.ip}${loc ? ` • ${loc}` : ""}${info.isp ? ` • ${info.isp}` : ""}`;
+      setIPStamp(
+        "ip-ok",
+        `${info.ip}${loc ? ` • ${loc}` : ""}${info.isp ? ` • ${info.isp}` : ""}`
+      );
       if (state.logsOpen) await refreshLogs();
     } catch (err) {
-      els.ipBox.className = "ip-box ip-error";
-      els.ipBox.textContent = `Проверка туннеля не пройдена: ${err.message}`;
+      setIPStamp("ip-error", `Проверка не пройдена: ${err.message}`);
       if (!silent) showAlert(err.message, "error");
       if (state.logsOpen) await refreshLogs();
     } finally {
       els.checkIpBtn.disabled = false;
-      els.checkIpBtn.textContent = "Проверить IP";
+      els.checkIpBtnText.textContent = "Проверить IP";
     }
   }
 
@@ -321,7 +420,7 @@
         const data = await api("/api/disconnect", { method: "POST", body: "{}" });
         state.connected = false;
         state.sysProxyEnabled = Boolean(data.sysProxyEnabled);
-        els.ipBox.className = "ip-box hidden";
+        setIPStamp("ip-idle", "Отключён — нажмите «Подключить»");
         showAlert("VPN отключён.", "info");
       } else {
         if (!state.selectedServerId) {
@@ -340,7 +439,6 @@
         }
         renderStatus();
         if (state.logsOpen) await refreshLogs();
-        // Неблокирующая автоматическая проверка реального прохождения трафика через туннель
         verifyTunnelIP(true);
         return;
       }
@@ -409,11 +507,11 @@
   });
 
   els.copyLogsBtn.addEventListener("click", async () => {
-    const text = els.logsPre.textContent || "";
+    const text = state.rawLogsText || els.logsPre.textContent || "";
     try {
       await navigator.clipboard.writeText(text);
       const prev = els.copyLogsBtn.textContent;
-      els.copyLogsBtn.textContent = "Скопировано";
+      els.copyLogsBtn.textContent = "Скопировано!";
       setTimeout(() => {
         els.copyLogsBtn.textContent = prev;
       }, 1500);
@@ -447,7 +545,7 @@
     state.logsOpen = !state.logsOpen;
     els.logsPanel.classList.toggle("hidden", !state.logsOpen);
     els.toggleLogsBtn.setAttribute("aria-expanded", String(state.logsOpen));
-    els.toggleLogsBtn.textContent = state.logsOpen ? "Логи (скрыть)" : "Логи (показать)";
+    els.toggleLogsBtnText.textContent = state.logsOpen ? "Логи (скрыть)" : "Логи (показать)";
     if (state.logsOpen) {
       await refreshLogs().catch(() => {});
     }
@@ -465,6 +563,18 @@
     els.wipeModal.classList.add("hidden");
   });
 
+  els.wipeModal.addEventListener("click", (e) => {
+    if (e.target === els.wipeModal) {
+      els.wipeModal.classList.add("hidden");
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !els.wipeModal.classList.contains("hidden")) {
+      els.wipeModal.classList.add("hidden");
+    }
+  });
+
   els.confirmWipeBtn.addEventListener("click", async () => {
     els.confirmWipeBtn.disabled = true;
     try {
@@ -476,6 +586,7 @@
       state.selectedServerId = "";
       state.sysProxyEnabled = false;
       els.subInput.value = "";
+      setIPStamp("ip-idle", "Данные стёрты. Клиент остановлен.");
       renderServers();
     } catch (err) {
       showAlert(err.message, "error");

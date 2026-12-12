@@ -20,7 +20,7 @@ import (
 )
 
 // Version — текущая версия приложения MOS-VPN.
-const Version = "0.2.1"
+const Version = "0.3.0"
 
 func main() {
 	showVersion := flag.Bool("version", false, "Показать версию программы и выйти")

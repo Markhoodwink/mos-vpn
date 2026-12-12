@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Markhoodwink/mos-vpn/internal/engine"
@@ -15,7 +16,7 @@ func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	store := state.NewStoreWithDir(t.TempDir())
 	mgr := engine.NewManager()
-	return NewServer("0.2.1", mgr, store, nil)
+	return NewServer("0.3.0", mgr, store, nil)
 }
 
 func TestAPIHealthAndStatus(t *testing.T) {
@@ -32,7 +33,7 @@ func TestAPIHealthAndStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
 		t.Fatalf("unmarshal health: %v", err)
 	}
-	if health["ok"] != true || health["version"] != "0.2.1" {
+	if health["ok"] != true || health["version"] != "0.3.0" {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
@@ -101,5 +102,48 @@ func TestAPISubscriptionValidationAndParsing(t *testing.T) {
 	}
 	if setResp["directRu"] != false || setResp["debugLogs"] != true {
 		t.Fatalf("unexpected settings response: %+v", setResp)
+	}
+}
+
+func TestEmbeddedWebUISelfContained(t *testing.T) {
+	srv := newTestServer(t)
+
+	// Проверка главной HTML-страницы
+	recHTML := httptest.NewRecorder()
+	reqHTML := httptest.NewRequest(http.MethodGet, "/", nil)
+	srv.Handler().ServeHTTP(recHTML, reqHTML)
+	if recHTML.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /, got %d", recHTML.Code)
+	}
+	htmlBody := recHTML.Body.String()
+	for _, want := range []string{"MOS-VPN", "v0.3.0"} {
+		if !strings.Contains(htmlBody, want) {
+			t.Fatalf("expected %q in index.html", want)
+		}
+	}
+	for _, forbidden := range []string{"fonts.googleapis.com", "fonts.gstatic.com", "cdn.jsdelivr.net", "unpkg.com"} {
+		if strings.Contains(strings.ToLower(htmlBody), forbidden) {
+			t.Fatalf("index.html must be 100%% offline, found forbidden external link %q", forbidden)
+		}
+	}
+
+	// Проверка CSS
+	recCSS := httptest.NewRecorder()
+	reqCSS := httptest.NewRequest(http.MethodGet, "/style.css", nil)
+	srv.Handler().ServeHTTP(recCSS, reqCSS)
+	if recCSS.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /style.css, got %d", recCSS.Code)
+	}
+	cssBody := strings.ToLower(recCSS.Body.String())
+	if strings.Contains(cssBody, "fonts.googleapis.com") || strings.Contains(cssBody, "http://") || strings.Contains(cssBody, "https://") {
+		t.Fatalf("style.css must not reference external URLs or Google Fonts")
+	}
+
+	// Проверка JS
+	recJS := httptest.NewRecorder()
+	reqJS := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	srv.Handler().ServeHTTP(recJS, reqJS)
+	if recJS.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /app.js, got %d", recJS.Code)
 	}
 }
