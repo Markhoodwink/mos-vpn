@@ -55,10 +55,10 @@ body {
 .app-shell {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 18px 16px 40px;
+  padding: 10px 16px 12px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 10px;
 }
 
 /* =========================================
@@ -171,14 +171,14 @@ body {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
-  padding: 18px 20px 16px;
+  gap: 10px 14px;
+  padding: 8px 16px 7px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 11px;
   min-width: 0;
 }
 
@@ -197,13 +197,13 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
 }
 
 .brand-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(28px, 4vw, 38px);
+  font-size: clamp(22px, 3vw, 28px);
   font-weight: 900;
   letter-spacing: -0.02em;
   line-height: 0.95;
@@ -212,21 +212,21 @@ body {
 
 .pass-code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.1em;
   color: var(--lime);
   border: 1px solid rgba(200, 255, 0, 0.45);
-  padding: 2px 7px;
+  padding: 1px 6px;
   border-radius: 3px;
 }
 
 .brand-subtitle {
-  margin: 6px 0 0;
+  margin: 3px 0 0;
   font-family: var(--font-display);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.08em;
   color: #B8B8C2;
 }
 
@@ -234,11 +234,11 @@ body {
 .status-stamp {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  padding: 9px 16px;
+  gap: 8px;
+  padding: 6px 13px;
   border-radius: 4px;
   font-family: var(--font-display);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -297,8 +297,8 @@ body {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 10px 16px;
-  padding: 11px 20px 13px;
+  gap: 6px 12px;
+  padding: 6px 16px 7px;
   background: #17171B;
 }
 
@@ -311,11 +311,11 @@ body {
 
 .version-pill {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   background: var(--crimson);
   color: #FFFFFF;
-  padding: 3px 8px;
+  padding: 2px 7px;
   border-radius: 3px;
 }
 
@@ -326,7 +326,7 @@ body {
 
 .meta-caption {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   letter-spacing: 0.06em;
   color: #9A9AA6;
 }
@@ -334,19 +334,19 @@ body {
 .proxy-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .proxy-pill {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: #ECECE8;
   background: #23232A;
   border: 1.5px solid #3C3C46;
   border-radius: 4px;
-  padding: 4px 10px;
+  padding: 2px 8px;
   cursor: pointer;
   transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
 }
@@ -365,30 +365,42 @@ body {
   border: var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  padding: 18px;
+  padding: 12px 14px;
 }
 
 .section-head {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: flex-end;
-  gap: 10px 14px;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 9px;
+  padding-bottom: 8px;
   border-bottom: 1.5px solid var(--ink);
 }
 
 .section-title-group {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
+}
+
+.section-title-inline {
+  flex-direction: row;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.section-head-inline {
+  margin-bottom: 8px;
+  padding-bottom: 6px;
 }
 
 .section-index {
   display: inline-block;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -402,37 +414,41 @@ body {
 .section-head h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 17px;
   font-weight: 800;
   letter-spacing: -0.02em;
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
 }
 
 .section-hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
 }
 
 .count-pill {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
   background: var(--ink);
   color: var(--lime);
-  padding: 2px 9px;
+  padding: 1px 8px;
   border-radius: 999px;
 }
 
 /* =========================================
    01 / SUBSCRIPTION STRIP
    ========================================= */
+.sub-strip {
+  padding: 10px 14px;
+}
+
 .sub-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 @media (min-width: 720px) {
@@ -442,33 +458,65 @@ body {
   }
 }
 
-.sub-form textarea {
+.sub-input-wrap {
   flex: 1;
   min-width: 0;
-  min-height: 46px;
-  max-height: 160px;
-  resize: vertical;
-  padding: 10px 13px;
-  font-family: var(--font-mono);
-  font-size: 16px;
-  line-height: 1.4;
-  color: var(--ink);
+  height: 44px;
   background: var(--surface-tint);
   border: var(--border);
   border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-.sub-form textarea::placeholder {
-  font-family: var(--font-body);
-  color: var(--stone);
-  font-size: 15px;
-}
-
-.sub-form textarea:focus {
-  outline: none;
+.sub-input-wrap:focus-within {
   background: #FFFFFF;
   border-color: var(--cobalt);
   box-shadow: 0 0 0 2px rgba(41, 82, 255, 0.16);
+}
+
+.sub-input-wrap textarea {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 40px;
+  resize: none;
+  padding: 9px 12px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: transparent;
+  border: none;
+  overflow-y: auto;
+  transition: filter 0.14s ease;
+}
+
+.sub-input-wrap textarea::placeholder {
+  font-family: var(--font-body);
+  color: var(--stone);
+  font-size: 14px;
+}
+
+.sub-input-wrap textarea:focus {
+  outline: none;
+}
+
+.sub-input-wrap textarea.is-blurred {
+  filter: blur(6px);
+}
+
+.btn-privacy {
+  min-height: 44px;
+  padding: 0 13px;
+  flex-shrink: 0;
+}
+
+.btn-privacy[aria-pressed="true"] {
+  background: var(--surface-tint);
 }
 
 /* =========================================
@@ -552,8 +600,8 @@ body {
 
 .btn-connect {
   width: 100%;
-  min-height: 58px;
-  font-size: 18px;
+  min-height: 46px;
+  font-size: 16px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   background: var(--lime);
@@ -616,18 +664,19 @@ body {
 .editorial-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 18px;
+  gap: 10px;
   align-items: start;
 }
 
 @media (min-width: 960px) {
   .editorial-grid {
     grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr);
+    gap: 12px;
   }
 
   .control-column {
     position: sticky;
-    top: 16px;
+    top: 10px;
   }
 }
 
@@ -637,8 +686,8 @@ body {
 .server-toolbar {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 @media (min-width: 640px) {
@@ -657,7 +706,7 @@ body {
 
 .search-icon {
   position: absolute;
-  left: 11px;
+  left: 10px;
   top: 50%;
   transform: translateY(-50%);
   color: var(--muted);
@@ -666,10 +715,10 @@ body {
 
 .search-input {
   width: 100%;
-  height: 40px;
-  padding: 0 12px 0 34px;
+  height: 36px;
+  padding: 0 10px 0 32px;
   font-family: var(--font-body);
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--ink);
   background: var(--surface-tint);
   border: var(--border);
@@ -685,18 +734,18 @@ body {
 .filter-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .chip {
-  height: 36px;
-  padding: 0 12px;
+  height: 34px;
+  padding: 0 11px;
   border-radius: 999px;
   border: 2px solid var(--ink);
   background: #FFFFFF;
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   letter-spacing: 0.04em;
   cursor: pointer;
@@ -715,7 +764,7 @@ body {
 .server-list {
   display: flex;
   flex-direction: column;
-  max-height: 420px;
+  max-height: clamp(190px, calc(100vh - 415px), 340px);
   overflow-y: auto;
   border: var(--border);
   border-radius: var(--radius);
@@ -745,13 +794,13 @@ body {
 }
 
 .server-item {
-  min-height: 58px;
+  min-height: 48px;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: 10px;
+  padding: 7px 12px;
   background: #FFFFFF;
   color: var(--ink);
   border: none;
@@ -848,7 +897,7 @@ body {
 .console-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 9px;
 }
 
 .console-card .section-head {
@@ -859,10 +908,10 @@ body {
   background: var(--surface-tint);
   border: var(--border);
   border-radius: var(--radius);
-  padding: 13px 14px;
+  padding: 9px 11px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
 
 .pass-summary-row {
@@ -874,7 +923,7 @@ body {
 
 .pass-field-label {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.08em;
   color: var(--muted);
@@ -882,10 +931,10 @@ body {
 
 .proto-stamp {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.05em;
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 3px;
   background: var(--ink);
   color: var(--lime);
@@ -893,28 +942,28 @@ body {
 
 .active-node-name {
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 15.5px;
   font-weight: 800;
   color: var(--ink);
   word-break: break-word;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
 /* Airport / Festival External IP Stamp */
 .ip-stamp {
-  margin-top: 2px;
-  padding: 10px 12px;
+  margin-top: 1px;
+  padding: 7px 10px;
   border: 1.5px dashed var(--ink);
   border-radius: 4px;
   background: #FFFFFF;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .ip-stamp-kicker {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.1em;
   color: var(--muted);
@@ -923,7 +972,7 @@ body {
 .ip-stamp-value {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--ink);
   word-break: break-word;
@@ -973,7 +1022,7 @@ body {
 .action-row {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 10px;
+  gap: 8px;
 }
 
 @media (min-width: 480px) {
@@ -984,25 +1033,26 @@ body {
 
 .action-btn {
   width: 100%;
-  font-size: 13px;
+  min-height: 44px;
+  font-size: 12.5px;
   white-space: normal;
   text-align: center;
   line-height: 1.2;
-  padding: 10px 10px;
+  padding: 6px 8px;
 }
 
 /* Switches Block */
 .switches-block {
   border-top: 1.5px solid var(--ink);
-  padding-top: 12px;
+  padding-top: 9px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
 }
 
 .switches-heading {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.08em;
   color: var(--muted);
@@ -1012,8 +1062,8 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 14px;
-  padding: 11px 12px;
+  gap: 10px;
+  padding: 7px 10px;
   background: var(--surface-tint);
   border: 1.5px solid var(--ink);
   border-radius: var(--radius);
@@ -1024,17 +1074,17 @@ body {
 }
 
 .toggle-title {
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--ink);
-  line-height: 1.3;
+  line-height: 1.25;
 }
 
 .toggle-desc {
-  margin-top: 2px;
-  font-size: 11.5px;
+  margin-top: 1px;
+  font-size: 11px;
   color: var(--muted);
-  line-height: 1.35;
+  line-height: 1.25;
 }
 
 /* Mechanical Toggle Switch */
@@ -1092,10 +1142,23 @@ body {
 /* =========================================
    04 / BOTTOM UTILITY BAR & LOGS TERMINAL
    ========================================= */
+.utility-bar {
+  padding: 9px 14px;
+}
+
 .utility-head {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+}
+
+@media (min-width: 720px) {
+  .utility-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
 }
 
 .footer-actions {
@@ -1103,11 +1166,11 @@ body {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .logs-drawer {
-  margin-top: 16px;
+  margin-top: 12px;
   background: var(--ink);
   color: #ECECE8;
   border: var(--border);

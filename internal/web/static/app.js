@@ -10,6 +10,7 @@
     searchQuery: "",
     filterMode: "all",
     logsOpen: false,
+    subBlurred: true,
     rawLogsText: "",
     alertTimer: null,
   };
@@ -24,6 +25,10 @@
     alertText: document.getElementById("alertText"),
     alertCloseBtn: document.getElementById("alertCloseBtn"),
     subInput: document.getElementById("subInput"),
+    toggleSubBlurBtn: document.getElementById("toggleSubBlurBtn"),
+    toggleSubBlurText: document.getElementById("toggleSubBlurText"),
+    subEyeIcon: document.getElementById("subEyeIcon"),
+    subEyeOffIcon: document.getElementById("subEyeOffIcon"),
     loadSubBtn: document.getElementById("loadSubBtn"),
     serverCount: document.getElementById("serverCount"),
     serverSearch: document.getElementById("serverSearch"),
@@ -77,6 +82,24 @@
   function setIPStamp(mode, text) {
     els.ipBox.className = `ip-stamp ${mode}`;
     els.ipBoxText.textContent = text;
+  }
+
+  function syncSubBlur() {
+    const hasText = els.subInput.value.length > 0;
+    const applyBlur = state.subBlurred && hasText;
+    els.subInput.classList.toggle("is-blurred", applyBlur);
+    els.toggleSubBlurBtn.setAttribute("aria-pressed", String(state.subBlurred));
+    if (state.subBlurred) {
+      els.toggleSubBlurText.textContent = "Показать";
+      els.toggleSubBlurBtn.title = "Показать ссылку подписки";
+      els.subEyeIcon.classList.remove("hidden");
+      els.subEyeOffIcon.classList.add("hidden");
+    } else {
+      els.toggleSubBlurText.textContent = "Скрыть";
+      els.toggleSubBlurBtn.title = "Скрыть ссылку подписки";
+      els.subEyeIcon.classList.add("hidden");
+      els.subEyeOffIcon.classList.remove("hidden");
+    }
   }
 
   async function api(path, options = {}) {
@@ -310,6 +333,7 @@
     if (data.subscriptionUrl && !els.subInput.value) {
       els.subInput.value = data.subscriptionUrl;
     }
+    syncSubBlur();
     renderServers();
   }
 
@@ -332,6 +356,19 @@
   els.socksBadge.addEventListener("click", () => copyProxyAddress(els.socksBadge, "SOCKS5-прокси"));
   els.alertCloseBtn.addEventListener("click", () => showAlert(""));
 
+  els.toggleSubBlurBtn.addEventListener("click", () => {
+    state.subBlurred = !state.subBlurred;
+    syncSubBlur();
+  });
+
+  els.subInput.addEventListener("input", syncSubBlur);
+  els.subInput.addEventListener("paste", () => {
+    if (state.subBlurred) {
+      els.subInput.classList.add("is-blurred");
+    }
+    queueMicrotask(syncSubBlur);
+  });
+
   els.loadSubBtn.addEventListener("click", async () => {
     const input = els.subInput.value.trim();
     els.loadSubBtn.disabled = true;
@@ -344,6 +381,8 @@
       state.servers = data.servers || [];
       state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
       state.pings = {};
+      state.subBlurred = true;
+      syncSubBlur();
       renderServers();
       showAlert(`Загружено серверов: ${data.count}`, "info");
       if (state.logsOpen) await refreshLogs();
@@ -586,6 +625,8 @@
       state.selectedServerId = "";
       state.sysProxyEnabled = false;
       els.subInput.value = "";
+      state.subBlurred = true;
+      syncSubBlur();
       setIPStamp("ip-idle", "Данные стёрты. Клиент остановлен.");
       renderServers();
     } catch (err) {
@@ -594,5 +635,6 @@
     }
   });
 
+  syncSubBlur();
   refreshStatus().catch((err) => showAlert(err.message, "error"));
 })();

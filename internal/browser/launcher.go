@@ -119,9 +119,11 @@ func findBrowserBinary() (string, string) {
 		bin   string
 		label string
 	}{
-		{"google-chrome", "Google Chrome"},
 		{"chromium", "Chromium"},
 		{"chromium-browser", "Chromium"},
+		{"chromium-browser-stable", "Chromium"},
+		{"google-chrome", "Google Chrome"},
+		{"google-chrome-stable", "Google Chrome"},
 		{"yandex-browser", "Яндекс Браузер"},
 		{"yandex-browser-stable", "Яндекс Браузер"},
 		{"microsoft-edge", "Microsoft Edge"},

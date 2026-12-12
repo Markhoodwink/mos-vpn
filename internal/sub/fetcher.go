@@ -2,6 +2,7 @@ package sub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -48,7 +49,7 @@ func FetchSubscription(ctx context.Context, rawURL string) (body string, subHost
 	for _, ua := range userAgents {
 		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, trimmed, nil)
 		if reqErr != nil {
-			return "", "", fmt.Errorf("ошибка формирования запроса: %w", reqErr)
+			return "", "", fmt.Errorf("ошибка формирования запроса подписки")
 		}
 		if ua != "" {
 			req.Header.Set("User-Agent", ua)
@@ -57,7 +58,12 @@ func FetchSubscription(ctx context.Context, rawURL string) (body string, subHost
 
 		resp, doErr := client.Do(req)
 		if doErr != nil {
-			lastErr = fmt.Errorf("не удалось подключиться к серверу подписки: %w", doErr)
+			var urlErr *url.Error
+			if errors.As(doErr, &urlErr) && urlErr.Err != nil {
+				lastErr = fmt.Errorf("не удалось подключиться к серверу подписки (%s): %v", u.Hostname(), urlErr.Err)
+			} else {
+				lastErr = fmt.Errorf("не удалось подключиться к серверу подписки (%s)", u.Hostname())
+			}
 			continue
 		}
 

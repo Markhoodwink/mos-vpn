@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MOS-VPN v0.3.0 — Автономный пропуск в сеть</title>
+  <title>MOS-VPN v0.3.1 — Автономный пропуск в сеть</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23111113'/%3E%3Crect x='4' y='4' width='56' height='56' rx='5' fill='none' stroke='%23E63229' stroke-width='4'/%3E%3Cpath d='M14 48V16h9l9 15 9-15h9v32h-9V30l-9 14-9-14v18z' fill='%23C8FF00'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -22,7 +22,7 @@
       <div class="hero-main">
         <div class="brand">
           <div class="brand-emblem" aria-hidden="true">
-            <svg viewBox="0 0 64 64" width="52" height="52" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <svg viewBox="0 0 64 64" width="40" height="40" fill="none" xmlns="http://www.w3.org/2000/svg">
               <rect x="2" y="2" width="60" height="60" rx="6" fill="#E63229" stroke="#111113" stroke-width="3"/>
               <path d="M12 49V15h10l10 16 10-16h10v34h-9V30l-11 16-11-16v19H12z" fill="#111113"/>
               <rect x="46" y="8" width="10" height="6" fill="#C8FF00"/>
@@ -47,7 +47,7 @@
 
       <div class="hero-meta">
         <div class="meta-left">
-          <span class="version-pill" id="versionTag">v0.3.0</span>
+          <span class="version-pill" id="versionTag">v0.3.1</span>
           <span class="meta-divider" aria-hidden="true">/</span>
           <span class="meta-caption">ЛОКАЛЬНЫЕ ПРОКСИ 127.0.0.1</span>
         </div>
@@ -60,8 +60,8 @@
 
     <!-- 01 / ДОСТУП: TOP FULL-WIDTH SUBSCRIPTION STRIP -->
     <section class="poster-card sub-strip">
-      <div class="section-head">
-        <div class="section-title-group">
+      <div class="section-head section-head-inline">
+        <div class="section-title-group section-title-inline">
           <span class="section-index">01 / ДОСТУП</span>
           <h2>Подписка или ключ</h2>
         </div>
@@ -69,7 +69,20 @@
       </div>
 
       <div class="sub-form">
-        <textarea id="subInput" rows="1" placeholder="Вставьте ссылку подписки (https://...) или ключ (vless://...)" autocomplete="off" spellcheck="false"></textarea>
+        <div class="sub-input-wrap">
+          <textarea id="subInput" rows="1" placeholder="Вставьте ссылку подписки (https://...) или ключ (vless://...)" autocomplete="off" spellcheck="false"></textarea>
+        </div>
+        <button class="btn btn-outline btn-privacy" id="toggleSubBlurBtn" type="button" aria-pressed="true" title="Показать ссылку подписки">
+          <svg class="btn-icon" id="subEyeIcon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+            <path d="M2.2 10s2.8-5 7.8-5 7.8 5 7.8 5-2.8 5-7.8 5-7.8-5-7.8-5z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            <circle cx="10" cy="10" r="2.3" stroke="currentColor" stroke-width="2"/>
+          </svg>
+          <svg class="btn-icon hidden" id="subEyeOffIcon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+            <path d="M2.2 10s2.8-5 7.8-5c1.5 0 2.9.4 4 .9M17.8 10s-2.8 5-7.8 5c-1.5 0-2.9-.4-4-.9" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>
+            <path d="M3 17L17 3" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>
+          </svg>
+          <span id="toggleSubBlurText">Показать</span>
+        </button>
         <button class="btn btn-cobalt" id="loadSubBtn" type="button">
           <svg class="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
             <path d="M10 3v9m0 0l-3.5-3.5M10 12l3.5-3.5M4 15.5h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"/>

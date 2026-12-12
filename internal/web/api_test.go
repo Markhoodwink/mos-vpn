@@ -16,7 +16,7 @@ func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	store := state.NewStoreWithDir(t.TempDir())
 	mgr := engine.NewManager()
-	return NewServer("0.3.0", mgr, store, nil)
+	return NewServer("0.3.1", mgr, store, nil)
 }
 
 func TestAPIHealthAndStatus(t *testing.T) {
@@ -33,7 +33,7 @@ func TestAPIHealthAndStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
 		t.Fatalf("unmarshal health: %v", err)
 	}
-	if health["ok"] != true || health["version"] != "0.3.0" {
+	if health["ok"] != true || health["version"] != "0.3.1" {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
@@ -116,7 +116,7 @@ func TestEmbeddedWebUISelfContained(t *testing.T) {
 		t.Fatalf("expected 200 on /, got %d", recHTML.Code)
 	}
 	htmlBody := recHTML.Body.String()
-	for _, want := range []string{"MOS-VPN", "v0.3.0"} {
+	for _, want := range []string{"MOS-VPN", "v0.3.1", "toggleSubBlurBtn", "Показать"} {
 		if !strings.Contains(htmlBody, want) {
 			t.Fatalf("expected %q in index.html", want)
 		}
