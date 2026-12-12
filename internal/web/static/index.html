@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MOS-VPN v0.3.1 — Автономный пропуск в сеть</title>
+  <title>MOS-VPN v0.4.0 — Автономный пропуск в сеть</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23111113'/%3E%3Crect x='4' y='4' width='56' height='56' rx='5' fill='none' stroke='%23E63229' stroke-width='4'/%3E%3Cpath d='M14 48V16h9l9 15 9-15h9v32h-9V30l-9 14-9-14v18z' fill='%23C8FF00'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/components.css">
 </head>
 <body>
   <div class="toast-slot" aria-live="polite" aria-atomic="true">
@@ -47,7 +48,7 @@
 
       <div class="hero-meta">
         <div class="meta-left">
-          <span class="version-pill" id="versionTag">v0.3.1</span>
+          <span class="version-pill" id="versionTag">v0.4.0</span>
           <span class="meta-divider" aria-hidden="true">/</span>
           <span class="meta-caption">ЛОКАЛЬНЫЕ ПРОКСИ 127.0.0.1</span>
         </div>
@@ -65,7 +66,11 @@
           <span class="section-index">01 / ДОСТУП</span>
           <h2>Подписка или ключ</h2>
         </div>
-        <span class="section-hint">HTTPS-подписка, vless://, trojan://, vmess://, ss:// или JSON Xray</span>
+        <div class="header-actions-inline">
+          <span class="section-hint">HTTPS-подписка, vless://, trojan://, vmess://, ss:// или JSON Xray</span>
+          <button class="btn btn-outline btn-xs" id="exportVaultBtn" type="button" title="Сохранить серверы в зашифрованный файл .mosvpn">Экспорт .mosvpn</button>
+          <button class="btn btn-outline btn-xs" id="importVaultBtn" type="button" title="Загрузить серверы из файла .mosvpn без интернета">Импорт .mosvpn</button>
+        </div>
       </div>
 
       <div class="sub-form">
@@ -101,12 +106,20 @@
             <span class="section-index">02 / УЗЛЫ</span>
             <h2>Лайн-ап серверов <span class="count-pill" id="serverCount">0</span></h2>
           </div>
-          <button class="btn btn-outline btn-sm" id="pingBtn" type="button">
-            <svg class="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
-              <path d="M3 11h3l2-6 4 10 2-4h3" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-            </svg>
-            <span id="pingBtnText">Проверить пинг</span>
-          </button>
+          <div class="header-actions-inline">
+            <button class="btn btn-lime btn-sm" id="smartConnectBtn" type="button" title="Автоматически проверить и подключить первый рабочий узел">
+              <svg class="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+                <path d="M11.5 2.5L4.5 11h5l-1 6.5 7-8.5h-5l1-6.5z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+              </svg>
+              <span id="smartConnectBtnText">Автоподбор</span>
+            </button>
+            <button class="btn btn-outline btn-sm" id="pingBtn" type="button">
+              <svg class="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+                <path d="M3 11h3l2-6 4 10 2-4h3" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+              </svg>
+              <span id="pingBtnText">Проверить пинг</span>
+            </button>
+          </div>
         </div>
 
         <div class="server-toolbar">
@@ -227,6 +240,25 @@
       </div>
 
       <div class="logs-drawer hidden" id="logsPanel">
+        <div class="drawer-resilience">
+          <div class="resilience-row">
+            <div class="resilience-label-wrap">
+              <label class="resilience-label" for="upstreamProxyInput">Школьный HTTP-прокси (если сеть за прокси)</label>
+              <button class="detected-badge hidden" id="detectedProxyBadge" type="button" title="Нажмите, чтобы подставить найденный прокси ОС"></button>
+            </div>
+            <div class="resilience-input-group">
+              <input class="resilience-input" id="upstreamProxyInput" type="text" placeholder="http://ip:port (опционально)" autocomplete="off" spellcheck="false">
+              <button class="btn btn-terminal btn-sm" id="saveUpstreamProxyBtn" type="button">Сохранить</button>
+            </div>
+          </div>
+
+          <div class="resilience-diag-bar">
+            <button class="btn btn-lime btn-sm" id="runDiagBtn" type="button">Диагностика сети</button>
+            <button class="btn btn-terminal btn-sm hidden" id="copyDiagBtn" type="button">Копировать отчёт</button>
+          </div>
+          <pre class="diag-pre hidden" id="diagResultPre"></pre>
+        </div>
+
         <div class="logs-toolbar">
           <div class="logs-title-group">
             <span class="terminal-dot" aria-hidden="true"></span>
@@ -244,6 +276,27 @@
         <pre class="logs-pre" id="logsPre"></pre>
       </div>
     </footer>
+  </div>
+
+  <!-- VAULT PIN MODAL -->
+  <div class="modal-backdrop hidden" id="vaultModal" role="dialog" aria-modal="true" aria-labelledby="vaultModalTitle">
+    <div class="modal">
+      <span class="section-index">ОФЛАЙН-СЕЙФ .MOSVPN</span>
+      <h3 id="vaultModalTitle">Экспорт серверов под PIN</h3>
+      <p id="vaultModalDesc">Задайте PIN-код (минимум 4 символа) для шифрования списка серверов и ссылки подписки в файл <code>.mosvpn</code>.</p>
+      <div class="modal-field hidden" id="vaultFileRow">
+        <label class="modal-label" for="vaultFileInput">Файл сейфа (<code>.mosvpn</code>)</label>
+        <input class="modal-file-input" id="vaultFileInput" type="file" accept=".mosvpn,application/json">
+      </div>
+      <div class="modal-field">
+        <label class="modal-label" for="vaultPinInput">PIN-код</label>
+        <input class="modal-input" id="vaultPinInput" type="password" minlength="4" placeholder="Минимум 4 символа" autocomplete="off">
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-outline" id="cancelVaultBtn" type="button">Отмена</button>
+        <button class="btn btn-cobalt" id="confirmVaultBtn" type="button">Скачать .mosvpn</button>
+      </div>
+    </div>
   </div>
 
   <!-- WIPE CONFIRMATION MODAL -->

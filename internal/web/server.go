@@ -88,12 +88,16 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/subscription", s.handleSubscription)
 	s.mux.HandleFunc("POST /api/ping", s.handlePing)
 	s.mux.HandleFunc("POST /api/connect", s.handleConnect)
+	s.mux.HandleFunc("POST /api/smart-connect", s.handleSmartConnect)
 	s.mux.HandleFunc("POST /api/disconnect", s.handleDisconnect)
 	s.mux.HandleFunc("POST /api/sysproxy", s.handleSysProxy)
 	s.mux.HandleFunc("POST /api/settings", s.handleSettings)
 	s.mux.HandleFunc("GET /api/ip", s.handleIP)
 	s.mux.HandleFunc("POST /api/launch-browser", s.handleLaunchBrowser)
 	s.mux.HandleFunc("GET /api/logs", s.handleLogs)
+	s.mux.HandleFunc("GET /api/diagnostics", s.handleDiagnostics)
+	s.mux.HandleFunc("POST /api/vault/export", s.handleVaultExport)
+	s.mux.HandleFunc("POST /api/vault/import", s.handleVaultImport)
 	s.mux.HandleFunc("POST /api/wipe-exit", s.handleWipeExit)
 }
 
@@ -125,22 +129,24 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	engStatus := s.engine.Status()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":                true,
-		"version":           s.version,
-		"connected":         engStatus.Connected,
-		"activeServer":      engStatus.ActiveServer,
-		"startedAt":         engStatus.StartedAt,
-		"httpProxy":         engStatus.HTTPProxy,
-		"socksProxy":        engStatus.SOCKSProxy,
-		"lastError":         engStatus.LastError,
-		"subscriptionUrl":   st.SubscriptionURL,
-		"servers":           st.Servers,
-		"selectedServerId":  st.SelectedServerID,
-		"sysProxyEnabled":   st.SysProxyEnabled,
-		"directRu":          st.DirectRU,
-		"debugLogs":         st.DebugLogs,
-		"sysProxySupported": sysproxy.IsSupported(),
-		"sysProxyLabel":     sysproxy.PlatformLabel(),
+		"ok":                      true,
+		"version":                 s.version,
+		"connected":               engStatus.Connected,
+		"activeServer":            engStatus.ActiveServer,
+		"startedAt":               engStatus.StartedAt,
+		"httpProxy":               engStatus.HTTPProxy,
+		"socksProxy":              engStatus.SOCKSProxy,
+		"lastError":               engStatus.LastError,
+		"subscriptionUrl":         st.SubscriptionURL,
+		"servers":                 st.Servers,
+		"selectedServerId":        st.SelectedServerID,
+		"sysProxyEnabled":         st.SysProxyEnabled,
+		"directRu":                st.DirectRU,
+		"debugLogs":               st.DebugLogs,
+		"upstream_proxy":          st.UpstreamProxy,
+		"detected_upstream_proxy": engine.RedactProxyURL(sysproxy.DetectUpstreamProxy()),
+		"sysProxySupported":       sysproxy.IsSupported(),
+		"sysProxyLabel":           sysproxy.PlatformLabel(),
 	})
 }
 
@@ -268,8 +274,9 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	subHost := s.state.SubscriptionHost
 	sysProxyWanted := s.state.SysProxyEnabled
 	opts := sub.BuildOptions{
-		DirectRU:  s.state.DirectRU,
-		DebugLogs: s.state.DebugLogs,
+		DirectRU:      s.state.DirectRU,
+		DebugLogs:     s.state.DebugLogs,
+		UpstreamProxy: s.state.UpstreamProxy,
 	}
 	s.mu.Unlock()
 
@@ -306,6 +313,67 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":              true,
+		"status":          s.engine.Status(),
+		"sysProxyEnabled": sysProxyWanted,
+		"warning":         sysProxyWarning,
+	})
+}
+
+func (s *Server) handleSmartConnect(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	servers := make([]sub.ServerNode, len(s.state.Servers))
+	copy(servers, s.state.Servers)
+	subHost := s.state.SubscriptionHost
+	sysProxyWanted := s.state.SysProxyEnabled
+	opts := sub.BuildOptions{
+		DirectRU:      s.state.DirectRU,
+		DebugLogs:     s.state.DebugLogs,
+		UpstreamProxy: s.state.UpstreamProxy,
+	}
+	s.mu.Unlock()
+
+	if len(servers) == 0 {
+		writeError(w, http.StatusBadRequest, "Сначала загрузите список серверов или импортируйте файл .mosvpn")
+		return
+	}
+
+	res, err := s.engine.PickAndConnectBest(r.Context(), servers, engine.ConnectOptions{
+		SubHost:   subHost,
+		BuildOpts: opts,
+	})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	var sysProxyWarning string
+	if sysProxyWanted {
+		if err := sysproxy.Enable(proxyCfg()); err != nil {
+			sysProxyWarning = err.Error()
+			s.engine.AddLog("warn", "Не удалось включить системный прокси: "+sysProxyWarning)
+			sysProxyWanted = false
+		} else {
+			s.engine.AddLog("info", fmt.Sprintf("Системный прокси (%s) включён", sysproxy.PlatformLabel()))
+		}
+	}
+
+	s.mu.Lock()
+	s.state.SelectedServerID = res.Server.ID
+	s.state.SysProxyEnabled = sysProxyWanted
+	stCopy := s.state
+	s.mu.Unlock()
+
+	if s.store != nil {
+		_ = s.store.Save(stCopy)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":              true,
+		"server":          res.Server,
+		"rttMs":           res.RTTMs,
+		"attempts":        res.Attempts,
+		"checked":         res.Checked,
+		"pings":           res.Pings,
 		"status":          s.engine.Status(),
 		"sysProxyEnabled": sysProxyWanted,
 		"warning":         sysProxyWarning,
@@ -388,23 +456,38 @@ func (s *Server) handleSysProxy(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		DirectRU  *bool `json:"directRu"`
-		DebugLogs *bool `json:"debugLogs"`
+		DirectRU      *bool   `json:"directRu"`
+		DebugLogs     *bool   `json:"debugLogs"`
+		UpstreamProxy *string `json:"upstream_proxy"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Некорректный формат запроса")
 		return
 	}
 
+	var normalizedUpstream string
+	if req.UpstreamProxy != nil {
+		var normErr error
+		normalizedUpstream, _, _, _, _, normErr = sub.NormalizeUpstreamProxy(*req.UpstreamProxy)
+		if normErr != nil {
+			writeError(w, http.StatusBadRequest, normErr.Error())
+			return
+		}
+	}
+
 	s.mu.Lock()
 	prevDirectRU := s.state.DirectRU
+	prevUpstream := s.state.UpstreamProxy
 	if req.DirectRU != nil {
 		s.state.DirectRU = *req.DirectRU
 	}
 	if req.DebugLogs != nil {
 		s.state.DebugLogs = *req.DebugLogs
 	}
-	directRUChanged := s.state.DirectRU != prevDirectRU
+	if req.UpstreamProxy != nil {
+		s.state.UpstreamProxy = normalizedUpstream
+	}
+	routingChanged := (s.state.DirectRU != prevDirectRU) || (s.state.UpstreamProxy != prevUpstream)
 	stCopy := s.state
 	s.mu.Unlock()
 
@@ -416,10 +499,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 
 	restarted := false
 	engStatus := s.engine.Status()
-	if engStatus.Connected && engStatus.ActiveServer != nil && directRUChanged {
+	if engStatus.Connected && engStatus.ActiveServer != nil && routingChanged {
 		opts := sub.BuildOptions{
-			DirectRU:  stCopy.DirectRU,
-			DebugLogs: stCopy.DebugLogs,
+			DirectRU:      stCopy.DirectRU,
+			DebugLogs:     stCopy.DebugLogs,
+			UpstreamProxy: stCopy.UpstreamProxy,
 		}
 		if err := s.engine.StartWithOptions(*engStatus.ActiveServer, stCopy.SubscriptionHost, opts); err != nil {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("Настройки сохранены, но не удалось перезапустить ядро Xray: %v", err))
@@ -428,12 +512,14 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		restarted = true
 	}
 
-	s.engine.AddLog("info", fmt.Sprintf("Настройки обновлены: обход .ru/.рф=%v, подробные логи=%v", stCopy.DirectRU, stCopy.DebugLogs))
+	s.engine.AddLog("info", fmt.Sprintf("Настройки обновлены: обход .ru/.рф=%v, подробные логи=%v, внешний прокси=%s",
+		stCopy.DirectRU, stCopy.DebugLogs, nonEmptyOrNone(engine.RedactProxyURL(stCopy.UpstreamProxy))))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":        true,
-		"directRu":  stCopy.DirectRU,
-		"debugLogs": stCopy.DebugLogs,
-		"restarted": restarted,
+		"ok":             true,
+		"directRu":       stCopy.DirectRU,
+		"debugLogs":      stCopy.DebugLogs,
+		"upstream_proxy": stCopy.UpstreamProxy,
+		"restarted":      restarted,
 	})
 }
 
@@ -487,6 +573,112 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		"ok":   true,
 		"logs": s.engine.Logs(),
 	})
+}
+
+func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	subURL := s.state.SubscriptionURL
+	s.mu.Unlock()
+
+	report := engine.RunDiagnostics(subURL, sysproxy.DetectUpstreamProxy(), browser.DetectBrowsers())
+	s.engine.AddLog("info", "Выполнена диагностика школьной сети")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"report": report,
+	})
+}
+
+func (s *Server) handleVaultExport(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Pin string `json:"pin"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Некорректный формат запроса")
+		return
+	}
+
+	s.mu.Lock()
+	servers := make([]sub.ServerNode, len(s.state.Servers))
+	copy(servers, s.state.Servers)
+	subURL := s.state.SubscriptionURL
+	s.mu.Unlock()
+
+	vaultBytes, err := sub.ExportVault(servers, subURL, req.Pin)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	s.engine.AddLog("info", fmt.Sprintf("Офлайн-сейф .mosvpn экспортирован (серверов: %d)", len(servers)))
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="mos-vpn-vault.mosvpn"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(vaultBytes)
+}
+
+func (s *Server) handleVaultImport(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Pin  string          `json:"pin"`
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Некорректный формат запроса")
+		return
+	}
+
+	trimmedData := strings.TrimSpace(string(req.Data))
+	if trimmedData == "" || trimmedData == "null" {
+		writeError(w, http.StatusBadRequest, "Выберите файл сейфа .mosvpn")
+		return
+	}
+
+	vaultBytes := []byte(trimmedData)
+	if strings.HasPrefix(trimmedData, `"`) {
+		var asString string
+		if err := json.Unmarshal(req.Data, &asString); err != nil {
+			writeError(w, http.StatusBadRequest, "Повреждённые данные файла .mosvpn")
+			return
+		}
+		vaultBytes = []byte(strings.TrimSpace(asString))
+	}
+
+	payload, err := sub.ImportVault(vaultBytes, req.Pin)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	subHost, _ := engine.ExtractSafeHost(payload.SubscriptionURL)
+
+	s.mu.Lock()
+	s.state.SubscriptionURL = payload.SubscriptionURL
+	s.state.SubscriptionHost = subHost
+	s.state.Servers = payload.Servers
+	s.state.SelectedServerID = payload.Servers[0].ID
+	stCopy := s.state
+	s.mu.Unlock()
+
+	if s.store != nil {
+		if err := s.store.Save(stCopy); err != nil {
+			s.engine.AddLog("warn", fmt.Sprintf("Не удалось сохранить импортированные серверы: %v", err))
+		}
+	}
+
+	s.engine.AddLog("info", fmt.Sprintf("Импортировано серверов из сейфа .mosvpn: %d", len(payload.Servers)))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":               true,
+		"servers":          payload.Servers,
+		"selectedServerId": stCopy.SelectedServerID,
+		"subscriptionUrl":  payload.SubscriptionURL,
+		"count":            len(payload.Servers),
+	})
+}
+
+func nonEmptyOrNone(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "нет"
+	}
+	return v
 }
 
 func (s *Server) handleWipeExit(w http.ResponseWriter, r *http.Request) {

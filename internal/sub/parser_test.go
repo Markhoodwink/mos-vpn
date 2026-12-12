@@ -303,3 +303,58 @@ func TestQUICBlockRuleAndDomainStrategyAsIs(t *testing.T) {
 		t.Fatalf("expected QUIC block rule (idx=%d) before proxy fallback rule (idx=%d)", blockIdx, proxyIdx)
 	}
 }
+
+func TestUpstreamProxyChainingXrayConfig(t *testing.T) {
+	realityNode := ServerNode{
+		ID:          "up-reality",
+		Name:        "School-Chain-Reality",
+		Protocol:    "vless",
+		Host:        "198.51.100.40",
+		Port:        443,
+		UUID:        "11111111-2222-3333-4444-555555555555",
+		Network:     "tcp",
+		Security:    "reality",
+		SNI:         "www.microsoft.com",
+		Fingerprint: "chrome",
+		PublicKey:   testRealityPBK,
+		ShortID:     "0102",
+	}
+
+	cfgNoAuth := assertValidXrayConfigWithOptions(t, realityNode, "", BuildOptions{
+		UpstreamProxy: "http://10.0.0.1:3128",
+	})
+	for _, want := range []string{`"tag": "upstream-proxy"`, `"protocol": "http"`, `"dialerProxy": "upstream-proxy"`, `"address": "10.0.0.1"`} {
+		if !strings.Contains(string(cfgNoAuth), want) {
+			t.Fatalf("expected %s in chained config:\n%s", want, string(cfgNoAuth))
+		}
+	}
+
+	cfgAuth := assertValidXrayConfigWithOptions(t, realityNode, "", BuildOptions{
+		UpstreamProxy: "http://student:secret@10.0.0.1:8080",
+	})
+	for _, want := range []string{`"user": "student"`, `"pass": "secret"`, `"dialerProxy": "upstream-proxy"`} {
+		if !strings.Contains(string(cfgAuth), want) {
+			t.Fatalf("expected %s in authenticated chained config:\n%s", want, string(cfgAuth))
+		}
+	}
+
+	ssNode := ServerNode{
+		ID:       "up-ss",
+		Name:     "School-Chain-SS",
+		Protocol: "ss",
+		Host:     "198.51.100.41",
+		Port:     8388,
+		Method:   "aes-256-gcm",
+		Password: "ss-password",
+	}
+	assertValidXrayConfigWithOptions(t, ssNode, "", BuildOptions{
+		UpstreamProxy: "10.0.0.1:3128",
+	})
+
+	if _, err := BuildXrayConfigWithOptions(realityNode, "", BuildOptions{UpstreamProxy: "http://127.0.0.1:10809"}); err == nil {
+		t.Fatalf("expected error for loopback self-proxy")
+	}
+	if _, err := BuildXrayConfigWithOptions(realityNode, "", BuildOptions{UpstreamProxy: "socks5://10.0.0.1:1080"}); err == nil {
+		t.Fatalf("expected error for non-http upstream proxy")
+	}
+}

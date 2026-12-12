@@ -16,7 +16,7 @@ func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	store := state.NewStoreWithDir(t.TempDir())
 	mgr := engine.NewManager()
-	return NewServer("0.3.1", mgr, store, nil)
+	return NewServer("0.4.0", mgr, store, nil)
 }
 
 func TestAPIHealthAndStatus(t *testing.T) {
@@ -33,7 +33,7 @@ func TestAPIHealthAndStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
 		t.Fatalf("unmarshal health: %v", err)
 	}
-	if health["ok"] != true || health["version"] != "0.3.1" {
+	if health["ok"] != true || health["version"] != "0.4.0" {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
@@ -116,7 +116,17 @@ func TestEmbeddedWebUISelfContained(t *testing.T) {
 		t.Fatalf("expected 200 on /, got %d", recHTML.Code)
 	}
 	htmlBody := recHTML.Body.String()
-	for _, want := range []string{"MOS-VPN", "v0.3.1", "toggleSubBlurBtn", "Показать"} {
+	for _, want := range []string{
+		"MOS-VPN",
+		"v0.4.0",
+		"toggleSubBlurBtn",
+		"Показать",
+		"exportVaultBtn",
+		"importVaultBtn",
+		"smartConnectBtn",
+		"runDiagBtn",
+		"upstreamProxyInput",
+	} {
 		if !strings.Contains(htmlBody, want) {
 			t.Fatalf("expected %q in index.html", want)
 		}
@@ -127,16 +137,18 @@ func TestEmbeddedWebUISelfContained(t *testing.T) {
 		}
 	}
 
-	// Проверка CSS
-	recCSS := httptest.NewRecorder()
-	reqCSS := httptest.NewRequest(http.MethodGet, "/style.css", nil)
-	srv.Handler().ServeHTTP(recCSS, reqCSS)
-	if recCSS.Code != http.StatusOK {
-		t.Fatalf("expected 200 on /style.css, got %d", recCSS.Code)
-	}
-	cssBody := strings.ToLower(recCSS.Body.String())
-	if strings.Contains(cssBody, "fonts.googleapis.com") || strings.Contains(cssBody, "http://") || strings.Contains(cssBody, "https://") {
-		t.Fatalf("style.css must not reference external URLs or Google Fonts")
+	// Проверка CSS (style.css и components.css)
+	for _, cssPath := range []string{"/style.css", "/components.css"} {
+		recCSS := httptest.NewRecorder()
+		reqCSS := httptest.NewRequest(http.MethodGet, cssPath, nil)
+		srv.Handler().ServeHTTP(recCSS, reqCSS)
+		if recCSS.Code != http.StatusOK {
+			t.Fatalf("expected 200 on %s, got %d", cssPath, recCSS.Code)
+		}
+		cssBody := strings.ToLower(recCSS.Body.String())
+		if strings.Contains(cssBody, "fonts.googleapis.com") || strings.Contains(cssBody, "http://") || strings.Contains(cssBody, "https://") {
+			t.Fatalf("%s must not reference external URLs or Google Fonts", cssPath)
+		}
 	}
 
 	// Проверка JS
@@ -145,5 +157,102 @@ func TestEmbeddedWebUISelfContained(t *testing.T) {
 	srv.Handler().ServeHTTP(recJS, reqJS)
 	if recJS.Code != http.StatusOK {
 		t.Fatalf("expected 200 on /app.js, got %d", recJS.Code)
+	}
+}
+
+func TestAPIVaultExportImportRoundTrip(t *testing.T) {
+	srcSrv := newTestServer(t)
+
+	validURI := `{"input":"vless://11111111-2222-3333-4444-555555555555@vpn.example.com:443?security=tls&type=tcp#VaultNode"}`
+	recSub := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recSub, httptest.NewRequest(http.MethodPost, "/api/subscription", bytes.NewBufferString(validURI)))
+	if recSub.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/subscription, got %d", recSub.Code)
+	}
+
+	recExp := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recExp, httptest.NewRequest(http.MethodPost, "/api/vault/export", bytes.NewBufferString(`{"pin":"7391"}`)))
+	if recExp.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/vault/export, got %d: %s", recExp.Code, recExp.Body.String())
+	}
+	vaultJSON := recExp.Body.String()
+	if !strings.Contains(vaultJSON, `"mos-vpn-vault-v1"`) {
+		t.Fatalf("expected mos-vpn-vault-v1 format, got: %s", vaultJSON)
+	}
+
+	dstSrv := newTestServer(t)
+
+	// Неверный PIN -> 400
+	badReqPayload, _ := json.Marshal(map[string]string{"pin": "0000", "data": vaultJSON})
+	recBad := httptest.NewRecorder()
+	dstSrv.Handler().ServeHTTP(recBad, httptest.NewRequest(http.MethodPost, "/api/vault/import", bytes.NewReader(badReqPayload)))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on wrong PIN import, got %d", recBad.Code)
+	}
+
+	// Верный PIN -> 200 и восстановление серверов
+	okReqPayload, _ := json.Marshal(map[string]string{"pin": "7391", "data": vaultJSON})
+	recImp := httptest.NewRecorder()
+	dstSrv.Handler().ServeHTTP(recImp, httptest.NewRequest(http.MethodPost, "/api/vault/import", bytes.NewReader(okReqPayload)))
+	if recImp.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/vault/import, got %d: %s", recImp.Code, recImp.Body.String())
+	}
+	var impResp map[string]any
+	if err := json.Unmarshal(recImp.Body.Bytes(), &impResp); err != nil {
+		t.Fatalf("unmarshal import response: %v", err)
+	}
+	if impResp["count"] != float64(1) {
+		t.Fatalf("expected count=1 after vault import, got %+v", impResp)
+	}
+}
+
+func TestAPIDiagnosticsAndUpstreamProxySettings(t *testing.T) {
+	srv := newTestServer(t)
+
+	// Валидное обновление upstream_proxy
+	recSet := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recSet, httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"upstream_proxy":"http://10.0.0.2:3128"}`)))
+	if recSet.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/settings upstream_proxy, got %d: %s", recSet.Code, recSet.Body.String())
+	}
+
+	// Loopback прокси должен отклоняться
+	recBad := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recBad, httptest.NewRequest(http.MethodPost, "/api/settings", bytes.NewBufferString(`{"upstream_proxy":"http://127.0.0.1:10809"}`)))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on loopback upstream_proxy, got %d", recBad.Code)
+	}
+
+	// Проверка /api/status возвращает upstream_proxy
+	recStatus := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recStatus, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	if recStatus.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/status, got %d", recStatus.Code)
+	}
+	var stResp map[string]any
+	if err := json.Unmarshal(recStatus.Body.Bytes(), &stResp); err != nil {
+		t.Fatalf("unmarshal status: %v", err)
+	}
+	if stResp["upstream_proxy"] != "http://10.0.0.2:3128" {
+		t.Fatalf("expected upstream_proxy in /api/status, got %+v", stResp["upstream_proxy"])
+	}
+
+	// Проверка /api/diagnostics
+	recDiag := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recDiag, httptest.NewRequest(http.MethodGet, "/api/diagnostics", nil))
+	if recDiag.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/diagnostics, got %d: %s", recDiag.Code, recDiag.Body.String())
+	}
+	var diagResp struct {
+		OK     bool `json:"ok"`
+		Report struct {
+			Summary string `json:"summary"`
+		} `json:"report"`
+	}
+	if err := json.Unmarshal(recDiag.Body.Bytes(), &diagResp); err != nil {
+		t.Fatalf("unmarshal diagnostics: %v", err)
+	}
+	if !diagResp.OK || !strings.Contains(diagResp.Report.Summary, "MOS-VPN Диагностика сети") {
+		t.Fatalf("unexpected diagnostics summary: %+v", diagResp)
 	}
 }

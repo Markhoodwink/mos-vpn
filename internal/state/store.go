@@ -19,6 +19,7 @@ type AppState struct {
 	SysProxyEnabled  bool             `json:"sysProxyEnabled"`
 	DirectRU         bool             `json:"direct_ru"`
 	DebugLogs        bool             `json:"debug_logs"`
+	UpstreamProxy    string           `json:"upstream_proxy,omitempty"`
 }
 
 // Store управляет чтением, записью и полным удалением state.json.

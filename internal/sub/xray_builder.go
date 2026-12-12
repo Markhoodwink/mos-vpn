@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -20,8 +22,58 @@ const (
 
 // BuildOptions задаёт дополнительные параметры сборки конфигурации Xray.
 type BuildOptions struct {
-	DirectRU  bool
-	DebugLogs bool
+	DirectRU      bool
+	DebugLogs     bool
+	UpstreamProxy string
+}
+
+// NormalizeUpstreamProxy проверяет и нормализует адрес внешнего школьного HTTP-прокси.
+func NormalizeUpstreamProxy(raw string) (normalized string, host string, port int, user string, pass string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", 0, "", "", nil
+	}
+
+	candidate := trimmed
+	if !strings.Contains(candidate, "://") {
+		candidate = "http://" + candidate
+	}
+
+	u, parseErr := url.Parse(candidate)
+	if parseErr != nil || u.Scheme == "" || u.Host == "" {
+		return "", "", 0, "", "", fmt.Errorf("некорректный адрес прокси: укажите http://ip:port или http://логин:пароль@ip:port")
+	}
+	if !strings.EqualFold(u.Scheme, "http") {
+		return "", "", 0, "", "", fmt.Errorf("поддерживается только HTTP-прокси формата http://ip:port или http://логин:пароль@ip:port")
+	}
+
+	host = strings.TrimSpace(u.Hostname())
+	portStr := strings.TrimSpace(u.Port())
+	if host == "" || portStr == "" {
+		return "", "", 0, "", "", fmt.Errorf("укажите адрес и порт школьного HTTP-прокси (например, http://10.0.0.1:3128)")
+	}
+	port, convErr := strconv.Atoi(portStr)
+	if convErr != nil || port < 1 || port > 65535 {
+		return "", "", 0, "", "", fmt.Errorf("некорректный порт внешнего прокси: %s", portStr)
+	}
+
+	lowerHost := strings.ToLower(host)
+	if (lowerHost == "127.0.0.1" || lowerHost == "localhost" || lowerHost == "::1") && (port == HTTPProxyPort || port == SOCKSProxyPort) {
+		return "", "", 0, "", "", fmt.Errorf("нельзя указать локальный прокси MOS-VPN (127.0.0.1:10808/10809) в качестве внешнего прокси")
+	}
+
+	if u.User != nil {
+		user = u.User.Username()
+		pass, _ = u.User.Password()
+	}
+
+	u.Scheme = "http"
+	u.Path = ""
+	u.RawPath = ""
+	u.RawQuery = ""
+	u.Fragment = ""
+	normalized = u.String()
+	return normalized, host, port, user, pass, nil
 }
 
 // BuildXrayConfig формирует JSON-конфигурацию Xray-core для выбранного узла.
@@ -42,6 +94,41 @@ func BuildXrayConfigWithOptions(node ServerNode, subHost string, opts BuildOptio
 		return nil, err
 	}
 
+	var upstreamOutbound map[string]any
+	if strings.TrimSpace(opts.UpstreamProxy) != "" {
+		_, upHost, upPort, upUser, upPass, upErr := NormalizeUpstreamProxy(opts.UpstreamProxy)
+		if upErr != nil {
+			return nil, upErr
+		}
+		serverEntry := map[string]any{
+			"address": upHost,
+			"port":    upPort,
+		}
+		if upUser != "" || upPass != "" {
+			serverEntry["users"] = []map[string]any{
+				{
+					"user": upUser,
+					"pass": upPass,
+				},
+			}
+		}
+		upstreamOutbound = map[string]any{
+			"tag":      "upstream-proxy",
+			"protocol": "http",
+			"settings": map[string]any{
+				"servers": []map[string]any{serverEntry},
+			},
+		}
+		stream, _ := proxyOutbound["streamSettings"].(map[string]any)
+		if stream == nil {
+			stream = map[string]any{"network": "tcp"}
+		}
+		stream["sockopt"] = map[string]any{
+			"dialerProxy": "upstream-proxy",
+		}
+		proxyOutbound["streamSettings"] = stream
+	}
+
 	outbounds := []map[string]any{
 		proxyOutbound,
 		{
@@ -52,6 +139,9 @@ func BuildXrayConfigWithOptions(node ServerNode, subHost string, opts BuildOptio
 			"tag":      "block",
 			"protocol": "blackhole",
 		},
+	}
+	if upstreamOutbound != nil {
+		outbounds = append(outbounds, upstreamOutbound)
 	}
 
 	rules := []map[string]any{

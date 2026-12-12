@@ -6,6 +6,21 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
+)
+
+type kdeProxySnapshot struct {
+	saved      bool
+	proxyType  string
+	httpProxy  string
+	httpsProxy string
+	socksProxy string
+	noProxyFor string
+}
+
+var (
+	kdeSnapshotMu sync.Mutex
+	kdeSnapshot   kdeProxySnapshot
 )
 
 // PlatformLabel возвращает название поддерживаемой подсистемы прокси.
@@ -27,12 +42,96 @@ func findKWriteConfig() string {
 	return ""
 }
 
+func findKReadConfig() string {
+	for _, bin := range []string{"kreadconfig5", "kreadconfig6"} {
+		if path, err := exec.LookPath(bin); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
+func readKDEProxyKey(kr, key string) string {
+	if kr == "" {
+		return ""
+	}
+	out, err := exec.Command(kr, "--file", "kioslaverc", "--group", "Proxy Settings", "--key", key).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func captureKDEDefaultSnapshotLocked() {
+	if kdeSnapshot.saved {
+		return
+	}
+	kr := findKReadConfig()
+	if kr == "" {
+		kdeSnapshot = kdeProxySnapshot{saved: true, proxyType: "0"}
+		return
+	}
+
+	snap := kdeProxySnapshot{
+		saved:      true,
+		proxyType:  readKDEProxyKey(kr, "ProxyType"),
+		httpProxy:  readKDEProxyKey(kr, "httpProxy"),
+		httpsProxy: readKDEProxyKey(kr, "httpsProxy"),
+		socksProxy: readKDEProxyKey(kr, "socksProxy"),
+		noProxyFor: readKDEProxyKey(kr, "NoProxyFor"),
+	}
+	if snap.proxyType == "" {
+		snap.proxyType = "0"
+	}
+	// Если прошлый запуск завершился аварийно и в системе остался адрес MOS-VPN, не восстанавливаем петлю.
+	if snap.proxyType == "1" && (isLocalMOSProxy(snap.httpProxy) || isLocalMOSProxy(snap.httpsProxy) || isLocalMOSProxy(snap.socksProxy)) {
+		snap.proxyType = "0"
+		snap.httpProxy = ""
+		snap.httpsProxy = ""
+		snap.socksProxy = ""
+	}
+	kdeSnapshot = snap
+}
+
+// DetectUpstreamProxy определяет внешний HTTP-прокси из настроек KDE или переменных окружения.
+func DetectUpstreamProxy() string {
+	kdeSnapshotMu.Lock()
+	snap := kdeSnapshot
+	kdeSnapshotMu.Unlock()
+
+	if snap.saved && snap.proxyType == "1" {
+		if norm := normalizeDetectedProxy(snap.httpsProxy); norm != "" {
+			return norm
+		}
+		if norm := normalizeDetectedProxy(snap.httpProxy); norm != "" {
+			return norm
+		}
+	}
+
+	if kr := findKReadConfig(); kr != "" {
+		if readKDEProxyKey(kr, "ProxyType") == "1" {
+			if norm := normalizeDetectedProxy(readKDEProxyKey(kr, "httpsProxy")); norm != "" {
+				return norm
+			}
+			if norm := normalizeDetectedProxy(readKDEProxyKey(kr, "httpProxy")); norm != "" {
+				return norm
+			}
+		}
+	}
+
+	return detectEnvUpstreamProxy()
+}
+
 // Enable включает системный ручной прокси в KDE Plasma (kioslaverc) без прав root.
 func Enable(cfg Config) error {
 	kw := findKWriteConfig()
 	if kw == "" {
 		return fmt.Errorf("не найдена утилита kwriteconfig5/kwriteconfig6 (KDE Plasma). Используйте кнопку «Открыть браузер через VPN»")
 	}
+
+	kdeSnapshotMu.Lock()
+	captureKDEDefaultSnapshotLocked()
+	kdeSnapshotMu.Unlock()
 
 	httpURL := "http://" + strings.TrimSpace(cfg.HTTPAddr)
 	socksURL := "socks://" + strings.TrimSpace(cfg.SOCKSAddr)
@@ -56,10 +155,33 @@ func Enable(cfg Config) error {
 	return nil
 }
 
-// Disable отключает системный прокси в KDE Plasma (ProxyType=0).
+// Disable восстанавливает исходный системный прокси KDE Plasma (или отключает его, если ранее прокси не было).
 func Disable() error {
 	kw := findKWriteConfig()
 	if kw == "" {
+		return nil
+	}
+
+	kdeSnapshotMu.Lock()
+	snap := kdeSnapshot
+	kdeSnapshot = kdeProxySnapshot{}
+	kdeSnapshotMu.Unlock()
+
+	if snap.saved && snap.proxyType != "" && snap.proxyType != "0" {
+		writes := [][2]string{
+			{"ProxyType", snap.proxyType},
+			{"httpProxy", snap.httpProxy},
+			{"httpsProxy", snap.httpsProxy},
+			{"socksProxy", snap.socksProxy},
+			{"NoProxyFor", snap.noProxyFor},
+		}
+		for _, kv := range writes {
+			cmd := exec.Command(kw, "--file", "kioslaverc", "--group", "Proxy Settings", "--key", kv[0], kv[1])
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("ошибка восстановления KDE прокси (%s): %v (%s)", kv[0], err, strings.TrimSpace(string(out)))
+			}
+		}
+		reloadKDEProxy()
 		return nil
 	}
 

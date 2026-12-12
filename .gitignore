@@ -4,5 +4,6 @@ mos-vpn-linux-amd64
 /mos-vpn
 tmp_*.json
 state.json
+*.mosvpn
 *.log
 .env

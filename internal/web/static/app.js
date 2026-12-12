@@ -12,6 +12,10 @@
     logsOpen: false,
     subBlurred: true,
     rawLogsText: "",
+    upstreamProxy: "",
+    detectedUpstreamProxy: "",
+    diagSummary: "",
+    vaultMode: "export",
     alertTimer: null,
   };
 
@@ -30,10 +34,14 @@
     subEyeIcon: document.getElementById("subEyeIcon"),
     subEyeOffIcon: document.getElementById("subEyeOffIcon"),
     loadSubBtn: document.getElementById("loadSubBtn"),
+    exportVaultBtn: document.getElementById("exportVaultBtn"),
+    importVaultBtn: document.getElementById("importVaultBtn"),
     serverCount: document.getElementById("serverCount"),
     serverSearch: document.getElementById("serverSearch"),
     filterChips: document.getElementById("filterChips"),
     serverList: document.getElementById("serverList"),
+    smartConnectBtn: document.getElementById("smartConnectBtn"),
+    smartConnectBtnText: document.getElementById("smartConnectBtnText"),
     pingBtn: document.getElementById("pingBtn"),
     pingBtnText: document.getElementById("pingBtnText"),
     activeNodeLabel: document.getElementById("activeNodeLabel"),
@@ -54,6 +62,20 @@
     debugLogsToggle: document.getElementById("debugLogsToggle"),
     copyLogsBtn: document.getElementById("copyLogsBtn"),
     refreshLogsBtn: document.getElementById("refreshLogsBtn"),
+    upstreamProxyInput: document.getElementById("upstreamProxyInput"),
+    detectedProxyBadge: document.getElementById("detectedProxyBadge"),
+    saveUpstreamProxyBtn: document.getElementById("saveUpstreamProxyBtn"),
+    runDiagBtn: document.getElementById("runDiagBtn"),
+    copyDiagBtn: document.getElementById("copyDiagBtn"),
+    diagResultPre: document.getElementById("diagResultPre"),
+    vaultModal: document.getElementById("vaultModal"),
+    vaultModalTitle: document.getElementById("vaultModalTitle"),
+    vaultModalDesc: document.getElementById("vaultModalDesc"),
+    vaultFileRow: document.getElementById("vaultFileRow"),
+    vaultFileInput: document.getElementById("vaultFileInput"),
+    vaultPinInput: document.getElementById("vaultPinInput"),
+    cancelVaultBtn: document.getElementById("cancelVaultBtn"),
+    confirmVaultBtn: document.getElementById("confirmVaultBtn"),
     wipeExitBtn: document.getElementById("wipeExitBtn"),
     wipeModal: document.getElementById("wipeModal"),
     cancelWipeBtn: document.getElementById("cancelWipeBtn"),
@@ -320,6 +342,12 @@
     state.sysProxyEnabled = Boolean(data.sysProxyEnabled);
     state.directRu = data.directRu !== undefined ? Boolean(data.directRu) : true;
     state.debugLogs = Boolean(data.debugLogs);
+    state.upstreamProxy = data.upstream_proxy || "";
+    state.detectedUpstreamProxy = data.detected_upstream_proxy || "";
+    if (els.upstreamProxyInput && document.activeElement !== els.upstreamProxyInput) {
+      els.upstreamProxyInput.value = state.upstreamProxy;
+    }
+    syncDetectedProxyBadge();
     if (data.version) els.versionTag.textContent = `v${data.version}`;
     if (data.httpProxy) {
       els.httpBadge.textContent = `HTTP ${data.httpProxy}`;
@@ -335,6 +363,44 @@
     }
     syncSubBlur();
     renderServers();
+  }
+
+  function syncDetectedProxyBadge() {
+    if (!els.detectedProxyBadge) return;
+    const det = (state.detectedUpstreamProxy || "").trim();
+    if (det && det !== (state.upstreamProxy || "").trim()) {
+      els.detectedProxyBadge.textContent = `Найден прокси ОС: ${det} (подставить)`;
+      els.detectedProxyBadge.classList.remove("hidden");
+    } else {
+      els.detectedProxyBadge.classList.add("hidden");
+    }
+  }
+
+  function openVaultModal(mode) {
+    state.vaultMode = mode;
+    els.vaultPinInput.value = "";
+    if (mode === "export") {
+      if (!state.servers.length) {
+        showAlert("Сначала загрузите серверы, чтобы сохранить их в файл .mosvpn.", "error");
+        return;
+      }
+      els.vaultModalTitle.textContent = "Экспорт серверов под PIN";
+      els.vaultModalDesc.innerHTML = "Задайте PIN-код (минимум 4 символа) для шифрования списка серверов и ссылки подписки в файл <code>.mosvpn</code>.";
+      els.vaultFileRow.classList.add("hidden");
+      els.confirmVaultBtn.textContent = "Скачать .mosvpn";
+    } else {
+      els.vaultModalTitle.textContent = "Импорт из файла .mosvpn";
+      els.vaultModalDesc.innerHTML = "Выберите заранее сохранённый файл <code>.mosvpn</code> и введите PIN-код, чтобы загрузить серверы без интернета.";
+      els.vaultFileRow.classList.remove("hidden");
+      els.vaultFileInput.value = "";
+      els.confirmVaultBtn.textContent = "Расшифровать и загрузить";
+    }
+    els.vaultModal.classList.remove("hidden");
+    setTimeout(() => els.vaultPinInput.focus(), 20);
+  }
+
+  function closeVaultModal() {
+    els.vaultModal.classList.add("hidden");
   }
 
   async function refreshLogs() {
@@ -410,6 +476,186 @@
     } finally {
       els.pingBtn.disabled = false;
       els.pingBtnText.textContent = "Проверить пинг";
+    }
+  });
+
+  els.smartConnectBtn.addEventListener("click", async () => {
+    if (!state.servers.length) {
+      showAlert("Сначала загрузите серверы из подписки или файла .mosvpn.", "error");
+      return;
+    }
+    els.smartConnectBtn.disabled = true;
+    els.connectBtn.disabled = true;
+    els.smartConnectBtnText.textContent = "Подбор...";
+    showAlert("Автоподбор: ищем первый рабочий узел с реальным выходом в интернет...", "info");
+    try {
+      const data = await api("/api/smart-connect", { method: "POST", body: "{}" });
+      state.connected = Boolean(data.status?.connected);
+      state.sysProxyEnabled = Boolean(data.sysProxyEnabled);
+      if (data.server?.id) {
+        state.selectedServerId = data.server.id;
+      }
+      if (Array.isArray(data.pings) && data.pings.length) {
+        const map = {};
+        for (const p of data.pings) {
+          map[p.serverId] = p;
+        }
+        state.pings = map;
+      }
+      renderServers();
+      const srvName = data.server?.name || "узел";
+      const rttTxt = data.rttMs ? ` (${data.rttMs} мс)` : "";
+      if (data.warning) {
+        showAlert(`Автоподбор подключил «${srvName}»${rttTxt}, но системный прокси не включён: ${data.warning}`, "error");
+      } else {
+        showAlert(`Автоподбор подключил «${srvName}»${rttTxt}. Проверяем внешний IP...`, "info");
+      }
+      if (state.logsOpen) await refreshLogs();
+      verifyTunnelIP(true);
+    } catch (err) {
+      showAlert(err.message, "error");
+      if (state.logsOpen) await refreshLogs();
+    } finally {
+      els.smartConnectBtn.disabled = false;
+      els.connectBtn.disabled = false;
+      els.smartConnectBtnText.textContent = "Автоподбор";
+    }
+  });
+
+  els.exportVaultBtn.addEventListener("click", () => openVaultModal("export"));
+  els.importVaultBtn.addEventListener("click", () => openVaultModal("import"));
+  els.cancelVaultBtn.addEventListener("click", closeVaultModal);
+  els.vaultModal.addEventListener("click", (e) => {
+    if (e.target === els.vaultModal) closeVaultModal();
+  });
+
+  els.confirmVaultBtn.addEventListener("click", async () => {
+    const pin = els.vaultPinInput.value.trim();
+    if (pin.length < 4) {
+      showAlert("PIN-код должен содержать минимум 4 символа.", "error");
+      return;
+    }
+    els.confirmVaultBtn.disabled = true;
+    try {
+      if (state.vaultMode === "export") {
+        const resp = await fetch("/api/vault/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin }),
+        });
+        if (!resp.ok) {
+          const errData = await resp.json().catch(() => ({ error: "Ошибка экспорта сейфа" }));
+          throw new Error(errData.error || `Ошибка HTTP ${resp.status}`);
+        }
+        const vaultText = await resp.text();
+        const blob = new Blob([vaultText], { type: "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "mos-vpn-vault.mosvpn";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        closeVaultModal();
+        showAlert("Офлайн-сейф mos-vpn-vault.mosvpn сохранён.", "info");
+      } else {
+        const file = els.vaultFileInput.files?.[0];
+        if (!file) {
+          throw new Error("Выберите файл .mosvpn для импорта.");
+        }
+        const rawText = await file.text();
+        const data = await api("/api/vault/import", {
+          method: "POST",
+          body: JSON.stringify({ pin, data: rawText }),
+        });
+        state.servers = data.servers || [];
+        state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
+        state.pings = {};
+        if (data.subscriptionUrl) {
+          els.subInput.value = data.subscriptionUrl;
+          state.subBlurred = true;
+          syncSubBlur();
+        }
+        renderServers();
+        closeVaultModal();
+        showAlert(`Загружено серверов из сейфа: ${data.count}`, "info");
+      }
+      if (state.logsOpen) await refreshLogs();
+    } catch (err) {
+      showAlert(err.message, "error");
+    } finally {
+      els.confirmVaultBtn.disabled = false;
+    }
+  });
+
+  els.detectedProxyBadge.addEventListener("click", () => {
+    if (state.detectedUpstreamProxy) {
+      els.upstreamProxyInput.value = state.detectedUpstreamProxy;
+      els.upstreamProxyInput.focus();
+    }
+  });
+
+  els.saveUpstreamProxyBtn.addEventListener("click", async () => {
+    const val = els.upstreamProxyInput.value.trim();
+    els.saveUpstreamProxyBtn.disabled = true;
+    try {
+      const data = await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ upstream_proxy: val }),
+      });
+      state.upstreamProxy = data.upstream_proxy || "";
+      els.upstreamProxyInput.value = state.upstreamProxy;
+      syncDetectedProxyBadge();
+      if (state.upstreamProxy) {
+        showAlert(
+          data.restarted
+            ? `Школьный HTTP-прокси сохранён (${state.upstreamProxy}), туннель перезапущен.`
+            : `Школьный HTTP-прокси сохранён: ${state.upstreamProxy}.`,
+          "info"
+        );
+      } else {
+        showAlert("Школьный HTTP-прокси отключён.", "info");
+      }
+      if (state.logsOpen) await refreshLogs();
+    } catch (err) {
+      showAlert(err.message, "error");
+    } finally {
+      els.saveUpstreamProxyBtn.disabled = false;
+    }
+  });
+
+  els.runDiagBtn.addEventListener("click", async () => {
+    els.runDiagBtn.disabled = true;
+    els.runDiagBtn.textContent = "Проверяем...";
+    try {
+      const data = await api("/api/diagnostics");
+      const summary = data.report?.summary || "Отчёт диагностики пуст.";
+      state.diagSummary = summary;
+      els.diagResultPre.textContent = summary;
+      els.diagResultPre.classList.remove("hidden");
+      els.copyDiagBtn.classList.remove("hidden");
+      if (state.logsOpen) await refreshLogs();
+    } catch (err) {
+      showAlert(err.message, "error");
+    } finally {
+      els.runDiagBtn.disabled = false;
+      els.runDiagBtn.textContent = "Диагностика сети";
+    }
+  });
+
+  els.copyDiagBtn.addEventListener("click", async () => {
+    const text = state.diagSummary || els.diagResultPre.textContent || "";
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      const prev = els.copyDiagBtn.textContent;
+      els.copyDiagBtn.textContent = "Скопировано!";
+      setTimeout(() => {
+        els.copyDiagBtn.textContent = prev;
+      }, 1500);
+    } catch {
+      showAlert("Не удалось скопировать отчёт диагностики.", "error");
     }
   });
 
@@ -609,8 +855,13 @@
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !els.wipeModal.classList.contains("hidden")) {
-      els.wipeModal.classList.add("hidden");
+    if (e.key === "Escape") {
+      if (!els.wipeModal.classList.contains("hidden")) {
+        els.wipeModal.classList.add("hidden");
+      }
+      if (!els.vaultModal.classList.contains("hidden")) {
+        closeVaultModal();
+      }
     }
   });
 
