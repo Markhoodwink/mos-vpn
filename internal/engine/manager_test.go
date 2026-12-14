@@ -6,11 +6,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Markhoodwink/mos-vpn/internal/state"
 	"github.com/Markhoodwink/mos-vpn/internal/sub"
+	xlog "github.com/xtls/xray-core/common/log"
 )
 
 func TestLogRingBufferCap(t *testing.T) {
@@ -134,5 +136,55 @@ func TestStateStoreSaveLoadWipe(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("expected directory to be removed after WipeAll, stat err=%v", err)
+	}
+}
+
+func TestManagerSuppressesGRPCDeprecationUnlessDebug(t *testing.T) {
+	m := NewManager()
+	h := &managerLogHandler{mgr: m}
+
+	grpcWarn := &xlog.GeneralMessage{
+		Severity: xlog.Severity_Warning,
+		Content:  "The feature gRPC transport is deprecated and will be removed.",
+	}
+	otherWarn := &xlog.GeneralMessage{
+		Severity: xlog.Severity_Warning,
+		Content:  "TLS handshake failed on remote server",
+	}
+
+	// При debugLogs=false предупреждение gRPC должно подавляться, а обычное предупреждение — оставаться.
+	m.SetDebugLogs(false)
+	h.Handle(grpcWarn)
+	h.Handle(otherWarn)
+
+	foundGRPC := false
+	foundOther := false
+	for _, entry := range m.Logs() {
+		if strings.Contains(entry.Message, "The feature gRPC transport") {
+			foundGRPC = true
+		}
+		if strings.Contains(entry.Message, "TLS handshake failed") {
+			foundOther = true
+		}
+	}
+	if foundGRPC {
+		t.Fatalf("expected gRPC deprecation warning to be suppressed when debugLogs=false")
+	}
+	if !foundOther {
+		t.Fatalf("expected non-gRPC warning to remain visible when debugLogs=false")
+	}
+
+	// При debugLogs=true предупреждение gRPC должно попадать в журнал.
+	m.SetDebugLogs(true)
+	h.Handle(grpcWarn)
+	foundGRPC = false
+	for _, entry := range m.Logs() {
+		if strings.Contains(entry.Message, "The feature gRPC transport") {
+			foundGRPC = true
+			break
+		}
+	}
+	if !foundGRPC {
+		t.Fatalf("expected gRPC deprecation warning to be logged when debugLogs=true")
 	}
 }

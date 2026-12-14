@@ -1,6 +1,11 @@
 package sub
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/pbkdf2"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -108,5 +113,62 @@ func TestVaultCorruptedAndValidation(t *testing.T) {
 	corrupted, _ := json.Marshal(env)
 	if _, err := ImportVault(corrupted, "4321"); err == nil {
 		t.Fatalf("expected error on corrupted ciphertext")
+	}
+}
+
+func TestVaultFavoritesRoundTripAndLegacyCompat(t *testing.T) {
+	servers := []ServerNode{
+		{ID: "srv-no", Name: "🇳🇴 0.5X - Норвегия", Protocol: "vless", Host: "198.51.100.10", Port: 2053, Network: "grpc", Security: "tls"},
+		{ID: "srv-de", Name: "🇩🇪 Germany Reality", Protocol: "vless", Host: "198.51.100.20", Port: 443, Network: "tcp", Security: "reality"},
+	}
+
+	raw, err := ExportVault(servers, "https://sub.example.org/test", "4242", "srv-no", "srv-no", " ")
+	if err != nil {
+		t.Fatalf("ExportVault with favorites error: %v", err)
+	}
+	got, err := ImportVault(raw, "4242")
+	if err != nil {
+		t.Fatalf("ImportVault with favorites error: %v", err)
+	}
+	if len(got.Favorites) != 1 || got.Favorites[0] != "srv-no" {
+		t.Fatalf("expected deduplicated favorites [srv-no], got %v", got.Favorites)
+	}
+
+	// Обратная совместимость с v0.4.0: расшифровываем полезную нагрузку без поля favorites.
+	legacyPlain := []byte(`{"servers":[{"id":"srv-de","name":"Legacy DE","protocol":"vless","host":"198.51.100.20","port":443}],"subscriptionUrl":"https://legacy.example/sub","exportedAt":"2026-01-01T00:00:00Z"}`)
+	salt := []byte("0123456789abcdef")
+	nonce := []byte("123456789012")
+	key, err := pbkdf2.Key(sha256.New, "1357", salt, vaultPBKDF2Iter, vaultKeyLen)
+	if err != nil {
+		t.Fatalf("pbkdf2: %v", err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatalf("aes: %v", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatalf("gcm: %v", err)
+	}
+	ct := gcm.Seal(nil, nonce, legacyPlain, []byte(VaultFormatV1))
+	legacyEnv, err := json.Marshal(VaultEnvelope{
+		Format:     VaultFormatV1,
+		Salt:       base64.StdEncoding.EncodeToString(salt),
+		Nonce:      base64.StdEncoding.EncodeToString(nonce),
+		Ciphertext: base64.StdEncoding.EncodeToString(ct),
+	})
+	if err != nil {
+		t.Fatalf("marshal legacy envelope: %v", err)
+	}
+
+	legacyGot, err := ImportVault(legacyEnv, "1357")
+	if err != nil {
+		t.Fatalf("expected v0.4.0 vault without favorites to import cleanly, got: %v", err)
+	}
+	if len(legacyGot.Servers) != 1 || legacyGot.Servers[0].ID != "srv-de" {
+		t.Fatalf("unexpected legacy imported servers: %+v", legacyGot.Servers)
+	}
+	if len(legacyGot.Favorites) != 0 {
+		t.Fatalf("expected empty favorites on legacy v0.4.0 import, got %v", legacyGot.Favorites)
 	}
 }

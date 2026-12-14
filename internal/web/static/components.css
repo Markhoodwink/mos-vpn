@@ -282,6 +282,74 @@
 }
 
 /* =========================================
+   FAVORITES (STAR BUTTON & INLINE CHIP)
+   ========================================= */
+.chip-fav {
+  padding: 0 9px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.chip-fav.has-favs:not(.active) {
+  background: var(--amber-bg);
+  color: #7A4F00;
+  border-color: var(--ink);
+}
+
+.server-item.is-favorite:not(.selected) {
+  background: #FFFDF4;
+}
+
+.fav-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--stone);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.1s ease, background 0.1s ease, border-color 0.1s ease;
+}
+
+.fav-btn:hover {
+  color: #C98200;
+  background: rgba(255, 184, 0, 0.16);
+  border-color: rgba(17, 17, 19, 0.25);
+}
+
+.fav-btn.is-fav {
+  color: #D68A00;
+}
+
+.server-item.selected .fav-btn {
+  color: #8A8A96;
+}
+
+.server-item.selected .fav-btn:hover {
+  color: var(--amber);
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.server-item.selected .fav-btn.is-fav {
+  color: var(--amber);
+}
+
+.server-item:focus-visible,
+.fav-btn:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: -2px;
+}
+
+/* =========================================
    04 / BOTTOM UTILITY BAR & LOGS TERMINAL
    ========================================= */
 .utility-bar {

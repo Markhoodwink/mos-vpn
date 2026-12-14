@@ -41,7 +41,7 @@ func TestSelectDiverseCandidates(t *testing.T) {
 		{ServerID: "r5", Reachable: true, LatencyMs: 22},
 	}
 
-	got := SelectDiverseCandidates(servers, pings, 8)
+	got := SelectDiverseCandidates(servers, pings, nil, 8)
 	if len(got) != 8 {
 		t.Fatalf("expected 8 candidates, got %d", len(got))
 	}
@@ -57,6 +57,126 @@ func TestSelectDiverseCandidates(t *testing.T) {
 	}
 	if len(hostGroups) < 7 {
 		t.Fatalf("expected diverse subnets/hosts (>=7 groups), got %v", hostGroups)
+	}
+}
+
+func TestIsRussianNode(t *testing.T) {
+	positive := []string{
+		"🇷🇺 0.5X - LTE №67 - Москва",
+		"Россия, Москва #3",
+		"Moscow Direct",
+		"Санкт-Петербург VLESS",
+		"СПб #2",
+		"Saint Petersburg #1",
+		"St. Petersburg Direct",
+		"Novosibirsk Relay",
+		"Kazan Node",
+		"Ekaterinburg Fast",
+		"[RU] Fast Node",
+		"LTE-RU-01",
+		"ru_node",
+	}
+	for _, name := range positive {
+		if !IsRussianNode(sub.ServerNode{Name: name}) {
+			t.Fatalf("expected IsRussianNode(%q) == true", name)
+		}
+	}
+
+	negative := []string{
+		"🇳🇴 0.5X - Норвегия",
+		"🇵🇪 Peru",
+		"🇧🇳 Brunei",
+		"🇩🇪 Germany",
+		"🇫🇮 Finland Reality",
+		"NL-1 gRPC",
+		"Forum Trust Node",
+	}
+	for _, name := range negative {
+		if IsRussianNode(sub.ServerNode{Name: name}) {
+			t.Fatalf("expected IsRussianNode(%q) == false", name)
+		}
+	}
+}
+
+func TestSelectDiverseCandidatesForeignFavoritesAndRelayPorts(t *testing.T) {
+	servers := []sub.ServerNode{
+		// Российские узлы с минимальным пингом — должны быть полностью исключены.
+		{ID: "ru1", Name: "🇷🇺 0.5X - LTE №67 - Москва", Protocol: "vless", Host: "185.10.10.1", Port: 2053, Network: "grpc", Security: "tls"},
+		{ID: "ru2", Name: "Россия, Москва #3", Protocol: "vless", Host: "185.10.11.2", Port: 443, Network: "tcp", Security: "reality"},
+		// Быстрые прямые :443 узлы разных протоколов.
+		{ID: "de1", Name: "🇩🇪 Germany Reality 1", Protocol: "vless", Host: "198.51.100.1", Port: 443, Network: "tcp", Security: "reality"},
+		{ID: "fi1", Name: "🇫🇮 Finland Reality 1", Protocol: "vless", Host: "198.51.101.1", Port: 443, Network: "tcp", Security: "reality"},
+		{ID: "nl1", Name: "🇳🇱 Netherlands gRPC", Protocol: "vless", Host: "198.51.102.1", Port: 443, Network: "grpc", Security: "tls"},
+		{ID: "pl1", Name: "🇵🇱 Poland WS", Protocol: "vless", Host: "198.51.103.1", Port: 443, Network: "ws", Security: "tls"},
+		{ID: "fr1", Name: "🇫🇷 France xHTTP", Protocol: "vless", Host: "198.51.104.1", Port: 443, Network: "xhttp", Security: "tls"},
+		{ID: "us1", Name: "🇺🇸 USA TCP-TLS", Protocol: "trojan", Host: "198.51.105.1", Port: 443, Network: "tcp", Security: "tls"},
+		// Зарубежные релейные / не-443 узлы (более высокий пинг, но критически важны в школьной сети).
+		{ID: "no1", Name: "🇳🇴 0.5X - LTE №35 - Норвегия", Protocol: "vless", Host: "203.0.113.10", Port: 2053, Network: "grpc", Security: "tls"},
+		{ID: "se1", Name: "🇸🇪 0.5X - LTE №12 - Швеция", Protocol: "vless", Host: "203.0.113.20", Port: 8443, Network: "tcp", Security: "reality"},
+		{ID: "lv1", Name: "🇱🇻 Latvia Relay WS", Protocol: "vless", Host: "203.0.113.30", Port: 2087, Network: "ws", Security: "tls"},
+		// Избранные зарубежные узлы (в т.ч. один недоступный и 4-й, чтобы проверить лимит в 3 избранных в приоритете).
+		{ID: "fav1", Name: "🇨🇭 Switzerland Fav 1", Protocol: "vless", Host: "192.0.2.1", Port: 8443, Network: "grpc", Security: "tls"},
+		{ID: "fav2", Name: "🇦🇹 Austria Fav 2", Protocol: "vless", Host: "192.0.2.2", Port: 443, Network: "tcp", Security: "reality"},
+		{ID: "fav3", Name: "🇨🇿 Czech Fav 3", Protocol: "vless", Host: "192.0.2.3", Port: 2053, Network: "ws", Security: "tls"},
+		{ID: "fav4", Name: "🇪🇪 Estonia Fav 4", Protocol: "vless", Host: "192.0.2.4", Port: 443, Network: "tcp", Security: "reality"},
+		{ID: "favDead", Name: "🇬🇧 UK Fav Dead", Protocol: "vless", Host: "192.0.2.5", Port: 443, Network: "tcp", Security: "reality"},
+	}
+
+	pings := []PingResult{
+		{ServerID: "ru1", Reachable: true, LatencyMs: 5},
+		{ServerID: "ru2", Reachable: true, LatencyMs: 6},
+		{ServerID: "de1", Reachable: true, LatencyMs: 20},
+		{ServerID: "fi1", Reachable: true, LatencyMs: 22},
+		{ServerID: "nl1", Reachable: true, LatencyMs: 24},
+		{ServerID: "pl1", Reachable: true, LatencyMs: 26},
+		{ServerID: "fr1", Reachable: true, LatencyMs: 28},
+		{ServerID: "us1", Reachable: true, LatencyMs: 30},
+		{ServerID: "no1", Reachable: true, LatencyMs: 65},
+		{ServerID: "se1", Reachable: true, LatencyMs: 70},
+		{ServerID: "lv1", Reachable: true, LatencyMs: 75},
+		{ServerID: "fav1", Reachable: true, LatencyMs: 90},
+		{ServerID: "fav2", Reachable: true, LatencyMs: 110},
+		{ServerID: "fav3", Reachable: true, LatencyMs: 120},
+		{ServerID: "fav4", Reachable: true, LatencyMs: 130},
+		{ServerID: "favDead", Reachable: false, LatencyMs: 0},
+	}
+
+	favorites := []string{"ru1", "favDead", "fav2", "fav1", "fav3", "fav4"}
+	got := SelectDiverseCandidates(servers, pings, favorites, 10)
+	if len(got) != 10 {
+		t.Fatalf("expected 10 candidates, got %d", len(got))
+	}
+
+	// Ни одного российского узла в кандидатах.
+	for _, s := range got {
+		if IsRussianNode(s) {
+			t.Fatalf("russian node %q must be excluded from Smart Connect candidates", s.Name)
+		}
+	}
+
+	// Первые 3 слота должны занять доступные избранные зарубежные узлы в порядке пинга.
+	if got[0].ID != "fav1" || got[1].ID != "fav2" || got[2].ID != "fav3" {
+		t.Fatalf("expected top 3 reachable favorites [fav1, fav2, fav3] first, got [%s, %s, %s]",
+			got[0].ID, got[1].ID, got[2].ID)
+	}
+
+	// Должны присутствовать как :443, так и не-443/релейные узлы.
+	count443 := 0
+	countNon443 := 0
+	for _, s := range got {
+		if s.Port == 443 {
+			count443++
+		} else {
+			countNon443++
+		}
+	}
+	if count443 < 3 || countNon443 < 3 {
+		t.Fatalf("expected mixed :443 (%d) and non-443/relay (%d) candidates", count443, countNon443)
+	}
+
+	// Проверяем дефолтные URL для HTTPS-пробы Google/YouTube.
+	if len(defaultSmartProbeURLs) < 2 || defaultSmartProbeURLs[0] != "https://www.google.com/generate_204" {
+		t.Fatalf("unexpected defaultSmartProbeURLs: %v", defaultSmartProbeURLs)
 	}
 }
 

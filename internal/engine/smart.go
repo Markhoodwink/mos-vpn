@@ -10,18 +10,57 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Markhoodwink/mos-vpn/internal/sub"
 )
 
 const (
-	defaultMaxSmartCandidates = 8
+	defaultMaxSmartCandidates = 10
 	defaultSmartProbeTimeout  = 5 * time.Second
+	maxFavoriteCandidates     = 3
 )
 
 var defaultSmartProbeURLs = []string{
-	"https://www.gstatic.com/generate_204",
-	"https://cp.cloudflare.com/generate_204",
+	"https://www.google.com/generate_204",
+	"https://www.youtube.com/generate_204",
+	"https://gstatic.com/generate_204",
+}
+
+var russianNodeKeywords = []string{
+	"россия",
+	"москва",
+	"санкт-петербург",
+	"спб",
+	"russia",
+	"moscow",
+	"saint petersburg",
+	"st. petersburg",
+	"novosibirsk",
+	"kazan",
+	"ekaterinburg",
+}
+
+// IsRussianNode определяет, указывает ли название узла на российский выходной сервер.
+func IsRussianNode(s sub.ServerNode) bool {
+	if strings.Contains(s.Name, "🇷🇺") {
+		return true
+	}
+	lower := strings.ToLower(s.Name)
+	for _, kw := range russianNodeKeywords {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	tokens := strings.FieldsFunc(lower, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	for _, tok := range tokens {
+		if tok == "ru" {
+			return true
+		}
+	}
+	return false
 }
 
 // ConnectOptions задаёт параметры умного автоподбора рабочего узла.
@@ -29,6 +68,7 @@ type ConnectOptions struct {
 	SubHost       string
 	BuildOpts     sub.BuildOptions
 	ExistingPings []PingResult
+	FavoriteIDs   []string
 	MaxCandidates int
 	ProbeTimeout  time.Duration
 	ProbeURLs     []string
@@ -49,8 +89,9 @@ type SmartConnectResult struct {
 	Pings    []PingResult   `json:"pings,omitempty"`
 }
 
-// PickAndConnectBest выбирает до 8 разнообразных кандидатов, последовательно проверяет
-// реальный HTTPS-трафик через локальный прокси и оставляет Xray подключённым к первому рабочему узлу.
+// PickAndConnectBest выбирает до 10 разнообразных зарубежных кандидатов (с приоритетом избранных ★),
+// последовательно проверяет реальный HTTPS-доступ к Google/YouTube через локальный прокси
+// и оставляет Xray подключённым к первому рабочему узлу.
 func (m *Manager) PickAndConnectBest(ctx context.Context, servers []sub.ServerNode, opts ConnectOptions) (*SmartConnectResult, error) {
 	if len(servers) == 0 {
 		return nil, fmt.Errorf("список серверов пуст. Сначала загрузите подписку или файл .mosvpn")
@@ -101,12 +142,44 @@ func (m *Manager) PickAndConnectBest(ctx context.Context, servers []sub.ServerNo
 		m.AddLog("info", fmt.Sprintf("Автоподбор: быстрая TCP-проверка — доступно %d из %d узлов", reachable, len(servers)))
 	}
 
-	candidates := SelectDiverseCandidates(servers, pings, maxCand)
+	skippedRU := 0
+	for _, s := range servers {
+		if IsRussianNode(s) {
+			skippedRU++
+		}
+	}
+	if skippedRU > 0 {
+		m.AddLog("info", fmt.Sprintf("Автоподбор: пропущено российских узлов — %d (ищем только зарубежный выход)", skippedRU))
+	}
+
+	candidates := SelectDiverseCandidates(servers, pings, opts.FavoriteIDs, maxCand)
 	if len(candidates) == 0 {
+		if skippedRU == len(servers) {
+			errMsg := "В списке нет зарубежных узлов для автоподбора (российские узлы пропускаются автоматически). Выберите нужный узел вручную."
+			m.AddLog("error", errMsg)
+			return nil, fmt.Errorf("%s", errMsg)
+		}
 		return nil, fmt.Errorf("не удалось отобрать кандидатов для автоподбора")
 	}
 
-	m.AddLog("info", fmt.Sprintf("Автоподбор: отобрано %d разнообразных узлов, начинаем проверку реального трафика...", len(candidates)))
+	favSet := make(map[string]bool, len(opts.FavoriteIDs))
+	for _, id := range opts.FavoriteIDs {
+		if clean := strings.TrimSpace(id); clean != "" {
+			favSet[clean] = true
+		}
+	}
+	favPicked := 0
+	for _, cand := range candidates {
+		if favSet[cand.ID] {
+			favPicked++
+		}
+	}
+
+	if favPicked > 0 {
+		m.AddLog("info", fmt.Sprintf("Автоподбор: отобрано %d зарубежных узлов (избранных ★ в приоритете: %d), проверяем доступ к Google/YouTube...", len(candidates), favPicked))
+	} else {
+		m.AddLog("info", fmt.Sprintf("Автоподбор: отобрано %d зарубежных узлов, проверяем доступ к Google/YouTube...", len(candidates)))
+	}
 
 	for idx, cand := range candidates {
 		if ctx.Err() != nil {
@@ -115,8 +188,12 @@ func (m *Manager) PickAndConnectBest(ctx context.Context, servers []sub.ServerNo
 		}
 
 		attempt := idx + 1
-		m.AddLog("info", fmt.Sprintf("Автоподбор (%d/%d): пробуем «%s» (%s/%s)...",
-			attempt, len(candidates), cand.Name, strings.ToUpper(cand.Protocol), strings.ToUpper(cand.Security)))
+		favTag := ""
+		if favSet[cand.ID] {
+			favTag = " ★"
+		}
+		m.AddLog("info", fmt.Sprintf("Автоподбор (%d/%d): пробуем «%s»%s (%s/%s, порт %d)...",
+			attempt, len(candidates), cand.Name, favTag, strings.ToUpper(cand.Protocol), strings.ToUpper(cand.Security), cand.Port))
 
 		if err := connectFn(cand, opts.SubHost, opts.BuildOpts); err != nil {
 			m.AddLog("warn", fmt.Sprintf("Автоподбор: не удалось запустить «%s»: %v", cand.Name, err))
@@ -127,7 +204,7 @@ func (m *Manager) PickAndConnectBest(ctx context.Context, servers []sub.ServerNo
 		rttMs, probeErr := probeFn(probeCtx, probeProxyURL, probeURLs)
 		probeCancel()
 		if probeErr == nil {
-			m.AddLog("info", fmt.Sprintf("Автоподбор успешен: «%s» отвечает по HTTPS за %d мс", cand.Name, rttMs))
+			m.AddLog("info", fmt.Sprintf("Автоподбор успешен: «%s» открывает Google/YouTube за %d мс", cand.Name, rttMs))
 			return &SmartConnectResult{
 				Server:   cand,
 				RTTMs:    rttMs,
@@ -141,49 +218,67 @@ func (m *Manager) PickAndConnectBest(ctx context.Context, servers []sub.ServerNo
 	}
 
 	_ = stopFn()
-	errMsg := fmt.Sprintf("Не удалось найти рабочий узел среди %d проверенных вариантов. Запустите «Диагностика сети» в разделе «Логи» или проверьте настройки школьного HTTP-прокси.", len(candidates))
+	errMsg := fmt.Sprintf("Не удалось найти рабочий зарубежный узел среди %d проверенных вариантов. Запустите «Диагностика сети» в разделе «Логи» или проверьте настройки школьного HTTP-прокси.", len(candidates))
 	m.AddLog("error", errMsg)
 	return nil, fmt.Errorf("%s", errMsg)
 }
 
-// SelectDiverseCandidates отбирает до limit лучших и разнообразных узлов по протоколу, транспорту и подсети.
-func SelectDiverseCandidates(servers []sub.ServerNode, pings []PingResult, limit int) []sub.ServerNode {
+// SelectDiverseCandidates отбирает до limit лучших зарубежных узлов:
+// исключает российские узлы, ставит до 3 доступных избранных ★ в начало списка
+// и перемешивает протоколы, подсети и типы портов (прямые :443 и релейные/не-443 узлы).
+func SelectDiverseCandidates(servers []sub.ServerNode, pings []PingResult, favoriteIDs []string, limit int) []sub.ServerNode {
 	if limit <= 0 || len(servers) == 0 {
 		return nil
-	}
-	if limit > len(servers) {
-		limit = len(servers)
 	}
 
 	pingMap := make(map[string]PingResult, len(pings))
 	for _, p := range pings {
 		pingMap[p.ServerID] = p
 	}
+	favSet := make(map[string]bool, len(favoriteIDs))
+	for _, id := range favoriteIDs {
+		if clean := strings.TrimSpace(id); clean != "" {
+			favSet[clean] = true
+		}
+	}
 
 	type rankedNode struct {
-		srv       sub.ServerNode
-		origIdx   int
-		bucket    string
-		hostGroup string
-		region    string
-		reachable bool
-		knownPing bool
-		latencyMs int64
+		srv         sub.ServerNode
+		origIdx     int
+		bucket      string
+		hostGroup   string
+		region      string
+		reachable   bool
+		knownPing   bool
+		latencyMs   int64
+		isFav       bool
+		isRelayPort bool
 	}
 
 	ranked := make([]rankedNode, 0, len(servers))
 	for i, s := range servers {
+		if IsRussianNode(s) {
+			continue
+		}
 		p, ok := pingMap[s.ID]
 		ranked = append(ranked, rankedNode{
-			srv:       s,
-			origIdx:   i,
-			bucket:    candidateBucket(s),
-			hostGroup: candidateHostGroup(s.Host),
-			region:    candidateRegionHint(s.Name),
-			reachable: ok && p.Reachable,
-			knownPing: ok,
-			latencyMs: p.LatencyMs,
+			srv:         s,
+			origIdx:     i,
+			bucket:      candidateBucket(s),
+			hostGroup:   candidateHostGroup(s.Host),
+			region:      candidateRegionHint(s.Name),
+			reachable:   ok && p.Reachable,
+			knownPing:   ok,
+			latencyMs:   p.LatencyMs,
+			isFav:       favSet[s.ID],
+			isRelayPort: isRelayOrNon443(s),
 		})
+	}
+	if len(ranked) == 0 {
+		return nil
+	}
+	if limit > len(ranked) {
+		limit = len(ranked)
 	}
 
 	sort.SliceStable(ranked, func(i, j int) bool {
@@ -209,8 +304,129 @@ func SelectDiverseCandidates(servers []sub.ServerNode, pings []PingResult, limit
 	usedID := make(map[int]bool, limit)
 	usedHostGroup := make(map[string]bool, limit)
 	usedRegion := make(map[string]bool, limit)
+	count443 := 0
+	countRelay := 0
 
-	// Проход 1: чередуем типы протоколов/транспортов с разными подсетями и регионами.
+	addNode := func(item rankedNode) {
+		usedID[item.origIdx] = true
+		usedHostGroup[item.hostGroup] = true
+		if item.region != "" {
+			usedRegion[item.region] = true
+		}
+		if item.isRelayPort {
+			countRelay++
+		} else {
+			count443++
+		}
+		selected = append(selected, item.srv)
+	}
+
+	// Проход 0: до 3 доступных избранных ★ зарубежных узлов ставим первыми.
+	favLimit := maxFavoriteCandidates
+	if favLimit > limit {
+		favLimit = limit
+	}
+	favAdded := 0
+	for _, item := range ranked {
+		if favAdded >= favLimit || len(selected) >= limit {
+			break
+		}
+		if !item.isFav {
+			continue
+		}
+		if item.knownPing && !item.reachable {
+			continue
+		}
+		addNode(item)
+		favAdded++
+	}
+
+	pickFromBucket := func(list []rankedNode, strictHost bool) int {
+		bestRank := 3
+		for _, item := range list {
+			if usedID[item.origIdx] {
+				continue
+			}
+			r := pingRank(item.knownPing, item.reachable)
+			if r < bestRank {
+				bestRank = r
+			}
+		}
+		if bestRank == 3 {
+			return -1
+		}
+
+		// Балансируем прямые :443 узлы и релейные / не-443 узлы (например, 0.5X).
+		preferPort := 0
+		if countRelay < count443 {
+			preferPort = 1 // предпочитаем не-443 / релейный узел
+		} else if count443 < countRelay {
+			preferPort = -1 // предпочитаем :443 узел
+		}
+		matchesPort := func(item rankedNode) bool {
+			if preferPort == 1 {
+				return item.isRelayPort
+			}
+			if preferPort == -1 {
+				return !item.isRelayPort
+			}
+			return true
+		}
+
+		if preferPort != 0 {
+			for i, item := range list {
+				if usedID[item.origIdx] || pingRank(item.knownPing, item.reachable) != bestRank || !matchesPort(item) {
+					continue
+				}
+				if !usedHostGroup[item.hostGroup] && (item.region == "" || !usedRegion[item.region]) {
+					return i
+				}
+			}
+			for i, item := range list {
+				if usedID[item.origIdx] || pingRank(item.knownPing, item.reachable) != bestRank || !matchesPort(item) {
+					continue
+				}
+				if !usedHostGroup[item.hostGroup] {
+					return i
+				}
+			}
+			// Если нужный класс портов ещё ни разу не выбран, допускаем совпадение подсети ради разнообразия портов.
+			if !strictHost || (preferPort == 1 && countRelay == 0) || (preferPort == -1 && count443 == 0) {
+				for i, item := range list {
+					if usedID[item.origIdx] || pingRank(item.knownPing, item.reachable) != bestRank || !matchesPort(item) {
+						continue
+					}
+					return i
+				}
+			}
+		}
+
+		if strictHost {
+			for i, item := range list {
+				if usedID[item.origIdx] {
+					continue
+				}
+				if !usedHostGroup[item.hostGroup] && (item.region == "" || !usedRegion[item.region]) {
+					return i
+				}
+			}
+			for i, item := range list {
+				if !usedID[item.origIdx] && !usedHostGroup[item.hostGroup] {
+					return i
+				}
+			}
+			return -1
+		}
+
+		for i, item := range list {
+			if !usedID[item.origIdx] {
+				return i
+			}
+		}
+		return -1
+	}
+
+	// Проход 1: чередуем типы протоколов/транспортов с разными подсетями, регионами и классами портов.
 	madeProgress := true
 	for len(selected) < limit && madeProgress {
 		madeProgress = false
@@ -219,32 +435,8 @@ func SelectDiverseCandidates(servers []sub.ServerNode, pings []PingResult, limit
 				break
 			}
 			list := buckets[bName]
-			pickIdx := -1
-			for i, item := range list {
-				if usedID[item.origIdx] {
-					continue
-				}
-				if !usedHostGroup[item.hostGroup] && (item.region == "" || !usedRegion[item.region]) {
-					pickIdx = i
-					break
-				}
-			}
-			if pickIdx == -1 {
-				for i, item := range list {
-					if !usedID[item.origIdx] && !usedHostGroup[item.hostGroup] {
-						pickIdx = i
-						break
-					}
-				}
-			}
-			if pickIdx != -1 {
-				chosen := list[pickIdx]
-				usedID[chosen.origIdx] = true
-				usedHostGroup[chosen.hostGroup] = true
-				if chosen.region != "" {
-					usedRegion[chosen.region] = true
-				}
-				selected = append(selected, chosen.srv)
+			if pickIdx := pickFromBucket(list, true); pickIdx != -1 {
+				addNode(list[pickIdx])
 				madeProgress = true
 			}
 		}
@@ -258,13 +450,10 @@ func SelectDiverseCandidates(servers []sub.ServerNode, pings []PingResult, limit
 			if len(selected) >= limit {
 				break
 			}
-			for _, item := range buckets[bName] {
-				if !usedID[item.origIdx] {
-					usedID[item.origIdx] = true
-					selected = append(selected, item.srv)
-					madeProgress = true
-					break
-				}
+			list := buckets[bName]
+			if pickIdx := pickFromBucket(list, false); pickIdx != -1 {
+				addNode(list[pickIdx])
+				madeProgress = true
 			}
 		}
 	}
@@ -275,12 +464,18 @@ func SelectDiverseCandidates(servers []sub.ServerNode, pings []PingResult, limit
 			break
 		}
 		if !usedID[item.origIdx] {
-			usedID[item.origIdx] = true
-			selected = append(selected, item.srv)
+			addNode(item)
 		}
 	}
 
 	return selected
+}
+
+func isRelayOrNon443(s sub.ServerNode) bool {
+	if s.Port > 0 && s.Port != 443 {
+		return true
+	}
+	return strings.Contains(strings.ToLower(s.Name), "0.5x")
 }
 
 func pingRank(known, reachable bool) int {

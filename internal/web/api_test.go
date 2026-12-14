@@ -16,7 +16,7 @@ func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	store := state.NewStoreWithDir(t.TempDir())
 	mgr := engine.NewManager()
-	return NewServer("0.4.0", mgr, store, nil)
+	return NewServer("0.4.1", mgr, store, nil)
 }
 
 func TestAPIHealthAndStatus(t *testing.T) {
@@ -33,7 +33,7 @@ func TestAPIHealthAndStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
 		t.Fatalf("unmarshal health: %v", err)
 	}
-	if health["ok"] != true || health["version"] != "0.4.0" {
+	if health["ok"] != true || health["version"] != "0.4.1" {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
@@ -118,12 +118,14 @@ func TestEmbeddedWebUISelfContained(t *testing.T) {
 	htmlBody := recHTML.Body.String()
 	for _, want := range []string{
 		"MOS-VPN",
-		"v0.4.0",
+		"v0.4.1",
 		"toggleSubBlurBtn",
 		"Показать",
 		"exportVaultBtn",
 		"importVaultBtn",
 		"smartConnectBtn",
+		"favFilterChip",
+		"Только избранные",
 		"runDiagBtn",
 		"upstreamProxyInput",
 	} {
@@ -254,5 +256,101 @@ func TestAPIDiagnosticsAndUpstreamProxySettings(t *testing.T) {
 	}
 	if !diagResp.OK || !strings.Contains(diagResp.Report.Summary, "MOS-VPN Диагностика сети") {
 		t.Fatalf("unexpected diagnostics summary: %+v", diagResp)
+	}
+}
+
+func TestAPIFavoritesAndVaultPersistence(t *testing.T) {
+	srcSrv := newTestServer(t)
+
+	// Загружаем 2 сервера (российский и норвежский).
+	subInput := `{"input":"vless://11111111-2222-3333-4444-555555555555@198.51.100.1:2053?security=tls&type=grpc#Norway05X\nvless://11111111-2222-3333-4444-555555555555@198.51.100.2:443?security=tls&type=tcp#GermanyTLS"}`
+	recSub := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recSub, httptest.NewRequest(http.MethodPost, "/api/subscription", bytes.NewBufferString(subInput)))
+	if recSub.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/subscription, got %d: %s", recSub.Code, recSub.Body.String())
+	}
+	var subResp struct {
+		Servers []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"servers"`
+	}
+	if err := json.Unmarshal(recSub.Body.Bytes(), &subResp); err != nil || len(subResp.Servers) != 2 {
+		t.Fatalf("expected 2 parsed servers, err=%v resp=%s", err, recSub.Body.String())
+	}
+	noID := subResp.Servers[0].ID
+
+	// Закрепляем в избранном через POST /api/favorites.
+	favBody, _ := json.Marshal(map[string]any{"server_id": noID, "favorite": true})
+	recFav := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recFav, httptest.NewRequest(http.MethodPost, "/api/favorites", bytes.NewReader(favBody)))
+	if recFav.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/favorites, got %d: %s", recFav.Code, recFav.Body.String())
+	}
+	var favResp struct {
+		OK        bool     `json:"ok"`
+		Favorite  bool     `json:"favorite"`
+		Favorites []string `json:"favorites"`
+	}
+	if err := json.Unmarshal(recFav.Body.Bytes(), &favResp); err != nil {
+		t.Fatalf("unmarshal favorites response: %v", err)
+	}
+	if !favResp.OK || !favResp.Favorite || len(favResp.Favorites) != 1 || favResp.Favorites[0] != noID {
+		t.Fatalf("unexpected favorites response: %+v", favResp)
+	}
+
+	// GET /api/status должен содержать favorites.
+	recStatus := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recStatus, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	var stResp struct {
+		Favorites []string `json:"favorites"`
+	}
+	if err := json.Unmarshal(recStatus.Body.Bytes(), &stResp); err != nil {
+		t.Fatalf("unmarshal status: %v", err)
+	}
+	if len(stResp.Favorites) != 1 || stResp.Favorites[0] != noID {
+		t.Fatalf("expected favorites [%s] in /api/status, got %v", noID, stResp.Favorites)
+	}
+
+	// Экспорт и импорт .mosvpn должны сохранять избранные узлы.
+	recExp := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recExp, httptest.NewRequest(http.MethodPost, "/api/vault/export", bytes.NewBufferString(`{"pin":"5566"}`)))
+	if recExp.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/vault/export, got %d", recExp.Code)
+	}
+
+	dstSrv := newTestServer(t)
+	impPayload, _ := json.Marshal(map[string]string{"pin": "5566", "data": recExp.Body.String()})
+	recImp := httptest.NewRecorder()
+	dstSrv.Handler().ServeHTTP(recImp, httptest.NewRequest(http.MethodPost, "/api/vault/import", bytes.NewReader(impPayload)))
+	if recImp.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/vault/import, got %d: %s", recImp.Code, recImp.Body.String())
+	}
+	var impResp struct {
+		Favorites []string `json:"favorites"`
+	}
+	if err := json.Unmarshal(recImp.Body.Bytes(), &impResp); err != nil {
+		t.Fatalf("unmarshal import response: %v", err)
+	}
+	if len(impResp.Favorites) != 1 || impResp.Favorites[0] != noID {
+		t.Fatalf("expected favorites [%s] restored from .mosvpn, got %v", noID, impResp.Favorites)
+	}
+
+	// Toggle без поля favorite должен убрать узел из избранного.
+	toggleBody, _ := json.Marshal(map[string]any{"server_id": noID})
+	recToggle := httptest.NewRecorder()
+	dstSrv.Handler().ServeHTTP(recToggle, httptest.NewRequest(http.MethodPost, "/api/favorites", bytes.NewReader(toggleBody)))
+	if recToggle.Code != http.StatusOK {
+		t.Fatalf("expected 200 on toggle /api/favorites, got %d", recToggle.Code)
+	}
+	var togResp struct {
+		Favorite  bool     `json:"favorite"`
+		Favorites []string `json:"favorites"`
+	}
+	if err := json.Unmarshal(recToggle.Body.Bytes(), &togResp); err != nil {
+		t.Fatalf("unmarshal toggle response: %v", err)
+	}
+	if togResp.Favorite || len(togResp.Favorites) != 0 {
+		t.Fatalf("expected favorite removed after toggle, got %+v", togResp)
 	}
 }

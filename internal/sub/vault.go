@@ -24,10 +24,11 @@ const (
 	vaultMinPINRunes = 4
 )
 
-// VaultPayload хранит расшифрованные серверы и ссылку подписки.
+// VaultPayload хранит расшифрованные серверы, избранные узлы и ссылку подписки.
 type VaultPayload struct {
 	Servers         []ServerNode `json:"servers"`
 	SubscriptionURL string       `json:"subscriptionUrl,omitempty"`
+	Favorites       []string     `json:"favorites,omitempty"`
 	ExportedAt      string       `json:"exportedAt"`
 }
 
@@ -39,8 +40,8 @@ type VaultEnvelope struct {
 	Ciphertext string `json:"ciphertext"`
 }
 
-// ExportVault шифрует список серверов и ссылку подписки под PIN-кодом в JSON-контейнер .mosvpn.
-func ExportVault(servers []ServerNode, subURL string, pin string) ([]byte, error) {
+// ExportVault шифрует список серверов, ссылку подписки и (опционально) список избранных ID под PIN-кодом в JSON-контейнер .mosvpn.
+func ExportVault(servers []ServerNode, subURL string, pin string, favorites ...string) ([]byte, error) {
 	if len(servers) == 0 {
 		return nil, fmt.Errorf("нет серверов для сохранения в офлайн-сейф")
 	}
@@ -49,9 +50,26 @@ func ExportVault(servers []ServerNode, subURL string, pin string) ([]byte, error
 		return nil, fmt.Errorf("PIN-код должен содержать минимум 4 символа")
 	}
 
+	var cleanFavs []string
+	if len(favorites) > 0 {
+		seen := make(map[string]bool, len(favorites))
+		cleanFavs = make([]string, 0, len(favorites))
+		for _, id := range favorites {
+			id = strings.TrimSpace(id)
+			if id != "" && !seen[id] {
+				seen[id] = true
+				cleanFavs = append(cleanFavs, id)
+			}
+		}
+		if len(cleanFavs) == 0 {
+			cleanFavs = nil
+		}
+	}
+
 	payload := VaultPayload{
 		Servers:         servers,
 		SubscriptionURL: strings.TrimSpace(subURL),
+		Favorites:       cleanFavs,
 		ExportedAt:      time.Now().UTC().Format(time.RFC3339),
 	}
 	plain, err := json.Marshal(payload)

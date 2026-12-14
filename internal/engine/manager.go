@@ -180,9 +180,15 @@ func (h *managerLogHandler) Handle(msg xlog.Message) {
 
 	h.mgr.logsMu.Lock()
 	debugEnabled := h.mgr.debugLogs
-	if !debugEnabled && (level == "info" || level == "debug") {
-		h.mgr.logsMu.Unlock()
-		return
+	if !debugEnabled {
+		if level == "info" || level == "debug" {
+			h.mgr.logsMu.Unlock()
+			return
+		}
+		if strings.Contains(text, "The feature gRPC transport") {
+			h.mgr.logsMu.Unlock()
+			return
+		}
 	}
 	h.mgr.addLogLocked(level, "[Xray] "+text)
 	h.mgr.logsMu.Unlock()

@@ -2,6 +2,7 @@
   const state = {
     connected: false,
     servers: [],
+    favorites: new Set(),
     selectedServerId: "",
     pings: {},
     sysProxyEnabled: false,
@@ -39,6 +40,7 @@
     serverCount: document.getElementById("serverCount"),
     serverSearch: document.getElementById("serverSearch"),
     filterChips: document.getElementById("filterChips"),
+    favFilterChip: document.getElementById("favFilterChip"),
     serverList: document.getElementById("serverList"),
     smartConnectBtn: document.getElementById("smartConnectBtn"),
     smartConnectBtnText: document.getElementById("smartConnectBtnText"),
@@ -167,13 +169,39 @@
     }
   }
 
+  function syncFavorites(favList) {
+    state.favorites = new Set(Array.isArray(favList) ? favList : []);
+    if (!els.favFilterChip) return;
+    const n = state.favorites.size;
+    els.favFilterChip.textContent = n > 0 ? `★ ${n}` : "★";
+    els.favFilterChip.classList.toggle("has-favs", n > 0);
+    els.favFilterChip.title = n > 0 ? `Только избранные (${n})` : "Только избранные";
+  }
+
+  async function toggleFavorite(serverId) {
+    const want = !state.favorites.has(serverId);
+    try {
+      const data = await api("/api/favorites", {
+        method: "POST",
+        body: JSON.stringify({ server_id: serverId, favorite: want }),
+      });
+      syncFavorites(data.favorites);
+      renderServers();
+      if (state.logsOpen) await refreshLogs();
+    } catch (err) {
+      showAlert(err.message, "error");
+    }
+  }
+
   function getFilteredAndSortedServers() {
     const query = state.searchQuery.trim().toLowerCase();
     const hasPings = Object.keys(state.pings).length > 0;
 
     const filtered = state.servers.filter((srv) => {
       const sec = (srv.security || "").toLowerCase();
-      if (state.filterMode === "reachable") {
+      if (state.filterMode === "favorites") {
+        if (!state.favorites.has(srv.id)) return false;
+      } else if (state.filterMode === "reachable") {
         if (!state.pings[srv.id]?.reachable) return false;
       } else if (state.filterMode === "reality") {
         if (sec !== "reality") return false;
@@ -186,18 +214,21 @@
       return hay.includes(query);
     });
 
-    if (!hasPings) return filtered;
-
     return filtered
       .map((srv, idx) => ({ srv, idx }))
       .sort((a, b) => {
-        const pa = state.pings[a.srv.id];
-        const pb = state.pings[b.srv.id];
-        const ra = pa ? (pa.reachable ? 0 : 2) : 1;
-        const rb = pb ? (pb.reachable ? 0 : 2) : 1;
-        if (ra !== rb) return ra - rb;
-        if (ra === 0 && pa.latencyMs !== pb.latencyMs) {
-          return pa.latencyMs - pb.latencyMs;
+        const fa = state.favorites.has(a.srv.id) ? 0 : 1;
+        const fb = state.favorites.has(b.srv.id) ? 0 : 1;
+        if (fa !== fb) return fa - fb;
+        if (hasPings) {
+          const pa = state.pings[a.srv.id];
+          const pb = state.pings[b.srv.id];
+          const ra = pa ? (pa.reachable ? 0 : 2) : 1;
+          const rb = pb ? (pb.reachable ? 0 : 2) : 1;
+          if (ra !== rb) return ra - rb;
+          if (ra === 0 && pa.latencyMs !== pb.latencyMs) {
+            return pa.latencyMs - pb.latencyMs;
+          }
         }
         return a.idx - b.idx;
       })
@@ -225,7 +256,10 @@
     if (!visible.length) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
-      empty.textContent = "По вашему запросу серверы не найдены. Измените поиск или фильтр.";
+      empty.textContent =
+        state.filterMode === "favorites" && state.favorites.size === 0
+          ? "Избранных серверов пока нет. Нажмите ☆ рядом с рабочим узлом."
+          : "По вашему запросу серверы не найдены. Измените поиск или фильтр.";
       els.serverList.appendChild(empty);
       renderStatus();
       return;
@@ -233,14 +267,35 @@
 
     const frag = document.createDocumentFragment();
     for (const srv of visible) {
-      const btn = document.createElement("button");
-      btn.type = "button";
+      const row = document.createElement("div");
+      row.setAttribute("role", "button");
+      row.tabIndex = 0;
       const isSelected = srv.id === state.selectedServerId;
-      btn.className = `server-item${isSelected ? " selected" : ""}`;
-      btn.setAttribute("aria-pressed", String(isSelected));
-      btn.addEventListener("click", () => {
+      const isFav = state.favorites.has(srv.id);
+      row.className = `server-item${isSelected ? " selected" : ""}${isFav ? " is-favorite" : ""}`;
+      row.setAttribute("aria-pressed", String(isSelected));
+      const selectRow = () => {
         state.selectedServerId = srv.id;
         renderServers();
+      };
+      row.addEventListener("click", selectRow);
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectRow();
+        }
+      });
+
+      const favBtn = document.createElement("button");
+      favBtn.type = "button";
+      favBtn.className = `fav-btn${isFav ? " is-fav" : ""}`;
+      favBtn.textContent = isFav ? "★" : "☆";
+      favBtn.title = isFav ? "Убрать из избранного" : "Закрепить в избранном ★";
+      favBtn.setAttribute("aria-label", favBtn.title);
+      favBtn.setAttribute("aria-pressed", String(isFav));
+      favBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleFavorite(srv.id);
       });
 
       const main = document.createElement("div");
@@ -275,9 +330,10 @@
         ping.textContent = `${pingInfo.latencyMs} мс`;
       }
 
-      btn.appendChild(main);
-      btn.appendChild(ping);
-      frag.appendChild(btn);
+      row.appendChild(favBtn);
+      row.appendChild(main);
+      row.appendChild(ping);
+      frag.appendChild(row);
     }
 
     els.serverList.appendChild(frag);
@@ -338,6 +394,7 @@
     const data = await api("/api/status");
     state.connected = Boolean(data.connected);
     state.servers = Array.isArray(data.servers) ? data.servers : [];
+    syncFavorites(data.favorites);
     state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
     state.sysProxyEnabled = Boolean(data.sysProxyEnabled);
     state.directRu = data.directRu !== undefined ? Boolean(data.directRu) : true;
@@ -385,7 +442,7 @@
         return;
       }
       els.vaultModalTitle.textContent = "Экспорт серверов под PIN";
-      els.vaultModalDesc.innerHTML = "Задайте PIN-код (минимум 4 символа) для шифрования списка серверов и ссылки подписки в файл <code>.mosvpn</code>.";
+      els.vaultModalDesc.innerHTML = "Задайте PIN-код (минимум 4 символа) для шифрования серверов, избранных ★ и ссылки подписки в файл <code>.mosvpn</code>.";
       els.vaultFileRow.classList.add("hidden");
       els.confirmVaultBtn.textContent = "Скачать .mosvpn";
     } else {
@@ -445,6 +502,7 @@
         body: JSON.stringify({ input }),
       });
       state.servers = data.servers || [];
+      syncFavorites(data.favorites);
       state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
       state.pings = {};
       state.subBlurred = true;
@@ -487,7 +545,7 @@
     els.smartConnectBtn.disabled = true;
     els.connectBtn.disabled = true;
     els.smartConnectBtnText.textContent = "Подбор...";
-    showAlert("Автоподбор: ищем первый рабочий узел с реальным выходом в интернет...", "info");
+    showAlert("Автоподбор: ищем зарубежный узел с доступом к Google и YouTube...", "info");
     try {
       const data = await api("/api/smart-connect", { method: "POST", body: "{}" });
       state.connected = Boolean(data.status?.connected);
@@ -570,6 +628,7 @@
           body: JSON.stringify({ pin, data: rawText }),
         });
         state.servers = data.servers || [];
+        syncFavorites(data.favorites);
         state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
         state.pings = {};
         if (data.subscriptionUrl) {
@@ -873,6 +932,7 @@
       showAlert(data.message || "Данные стёрты. Клиент остановлен.", "info");
       state.connected = false;
       state.servers = [];
+      syncFavorites([]);
       state.selectedServerId = "";
       state.sysProxyEnabled = false;
       els.subInput.value = "";

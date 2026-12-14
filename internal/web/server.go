@@ -92,6 +92,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/disconnect", s.handleDisconnect)
 	s.mux.HandleFunc("POST /api/sysproxy", s.handleSysProxy)
 	s.mux.HandleFunc("POST /api/settings", s.handleSettings)
+	s.mux.HandleFunc("POST /api/favorites", s.handleFavorites)
 	s.mux.HandleFunc("GET /api/ip", s.handleIP)
 	s.mux.HandleFunc("POST /api/launch-browser", s.handleLaunchBrowser)
 	s.mux.HandleFunc("GET /api/logs", s.handleLogs)
@@ -140,6 +141,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"subscriptionUrl":         st.SubscriptionURL,
 		"servers":                 st.Servers,
 		"selectedServerId":        st.SelectedServerID,
+		"favorites":               nonNilStrings(st.Favorites),
 		"sysProxyEnabled":         st.SysProxyEnabled,
 		"directRu":                st.DirectRU,
 		"debugLogs":               st.DebugLogs,
@@ -205,6 +207,7 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 	s.state.SubscriptionHost = subHost
 	s.state.Servers = servers
 	s.state.SelectedServerID = servers[0].ID
+	s.state.Favorites = filterFavoritesForServers(s.state.Favorites, servers)
 	stCopy := s.state
 	s.mu.Unlock()
 
@@ -219,6 +222,7 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 		"ok":               true,
 		"servers":          servers,
 		"selectedServerId": stCopy.SelectedServerID,
+		"favorites":        nonNilStrings(stCopy.Favorites),
 		"count":            len(servers),
 	})
 }
@@ -323,6 +327,7 @@ func (s *Server) handleSmartConnect(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	servers := make([]sub.ServerNode, len(s.state.Servers))
 	copy(servers, s.state.Servers)
+	favorites := append([]string(nil), s.state.Favorites...)
 	subHost := s.state.SubscriptionHost
 	sysProxyWanted := s.state.SysProxyEnabled
 	opts := sub.BuildOptions{
@@ -338,8 +343,9 @@ func (s *Server) handleSmartConnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res, err := s.engine.PickAndConnectBest(r.Context(), servers, engine.ConnectOptions{
-		SubHost:   subHost,
-		BuildOpts: opts,
+		SubHost:     subHost,
+		BuildOpts:   opts,
+		FavoriteIDs: favorites,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
@@ -523,6 +529,88 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleFavorites(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ServerID   string `json:"server_id"`
+		ServerIDCC string `json:"serverId"`
+		Favorite   *bool  `json:"favorite"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Некорректный формат запроса")
+		return
+	}
+
+	serverID := strings.TrimSpace(req.ServerID)
+	if serverID == "" {
+		serverID = strings.TrimSpace(req.ServerIDCC)
+	}
+	if serverID == "" {
+		writeError(w, http.StatusBadRequest, "Не указан идентификатор сервера")
+		return
+	}
+
+	s.mu.Lock()
+	var foundName string
+	found := false
+	for _, srv := range s.state.Servers {
+		if srv.ID == serverID {
+			found = true
+			foundName = srv.Name
+			break
+		}
+	}
+	if !found {
+		s.mu.Unlock()
+		writeError(w, http.StatusBadRequest, "Сервер не найден в списке")
+		return
+	}
+
+	alreadyFav := false
+	for _, id := range s.state.Favorites {
+		if id == serverID {
+			alreadyFav = true
+			break
+		}
+	}
+
+	wantFav := !alreadyFav
+	if req.Favorite != nil {
+		wantFav = *req.Favorite
+	}
+
+	nextFavs := make([]string, 0, len(s.state.Favorites)+1)
+	for _, id := range s.state.Favorites {
+		if id != serverID {
+			nextFavs = append(nextFavs, id)
+		}
+	}
+	if wantFav {
+		nextFavs = append(nextFavs, serverID)
+	}
+	s.state.Favorites = nextFavs
+	stCopy := s.state
+	s.mu.Unlock()
+
+	if s.store != nil {
+		if err := s.store.Save(stCopy); err != nil {
+			s.engine.AddLog("warn", fmt.Sprintf("Не удалось сохранить избранные серверы: %v", err))
+		}
+	}
+
+	if wantFav {
+		s.engine.AddLog("info", fmt.Sprintf("Узел «%s» закреплён в избранном ★", foundName))
+	} else {
+		s.engine.AddLog("info", fmt.Sprintf("Узел «%s» убран из избранного", foundName))
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"server_id": serverID,
+		"favorite":  wantFav,
+		"favorites": nonNilStrings(stCopy.Favorites),
+	})
+}
+
 func (s *Server) handleIP(w http.ResponseWriter, r *http.Request) {
 	st := s.engine.Status()
 	if !st.Connected {
@@ -600,16 +688,21 @@ func (s *Server) handleVaultExport(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	servers := make([]sub.ServerNode, len(s.state.Servers))
 	copy(servers, s.state.Servers)
+	favorites := append([]string(nil), s.state.Favorites...)
 	subURL := s.state.SubscriptionURL
 	s.mu.Unlock()
 
-	vaultBytes, err := sub.ExportVault(servers, subURL, req.Pin)
+	vaultBytes, err := sub.ExportVault(servers, subURL, req.Pin, favorites...)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	s.engine.AddLog("info", fmt.Sprintf("Офлайн-сейф .mosvpn экспортирован (серверов: %d)", len(servers)))
+	if len(favorites) > 0 {
+		s.engine.AddLog("info", fmt.Sprintf("Офлайн-сейф .mosvpn экспортирован (серверов: %d, избранных ★: %d)", len(servers), len(favorites)))
+	} else {
+		s.engine.AddLog("info", fmt.Sprintf("Офлайн-сейф .mosvpn экспортирован (серверов: %d)", len(servers)))
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="mos-vpn-vault.mosvpn"`)
 	w.WriteHeader(http.StatusOK)
@@ -649,12 +742,14 @@ func (s *Server) handleVaultImport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	subHost, _ := engine.ExtractSafeHost(payload.SubscriptionURL)
+	importedFavs := filterFavoritesForServers(payload.Favorites, payload.Servers)
 
 	s.mu.Lock()
 	s.state.SubscriptionURL = payload.SubscriptionURL
 	s.state.SubscriptionHost = subHost
 	s.state.Servers = payload.Servers
 	s.state.SelectedServerID = payload.Servers[0].ID
+	s.state.Favorites = importedFavs
 	stCopy := s.state
 	s.mu.Unlock()
 
@@ -664,14 +759,49 @@ func (s *Server) handleVaultImport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.engine.AddLog("info", fmt.Sprintf("Импортировано серверов из сейфа .mosvpn: %d", len(payload.Servers)))
+	if len(importedFavs) > 0 {
+		s.engine.AddLog("info", fmt.Sprintf("Импортировано серверов из сейфа .mosvpn: %d (избранных ★: %d)", len(payload.Servers), len(importedFavs)))
+	} else {
+		s.engine.AddLog("info", fmt.Sprintf("Импортировано серверов из сейфа .mosvpn: %d", len(payload.Servers)))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":               true,
 		"servers":          payload.Servers,
 		"selectedServerId": stCopy.SelectedServerID,
 		"subscriptionUrl":  payload.SubscriptionURL,
+		"favorites":        nonNilStrings(stCopy.Favorites),
 		"count":            len(payload.Servers),
 	})
+}
+
+func filterFavoritesForServers(favs []string, servers []sub.ServerNode) []string {
+	if len(favs) == 0 || len(servers) == 0 {
+		return nil
+	}
+	valid := make(map[string]bool, len(servers))
+	for _, srv := range servers {
+		valid[srv.ID] = true
+	}
+	seen := make(map[string]bool, len(favs))
+	out := make([]string, 0, len(favs))
+	for _, id := range favs {
+		id = strings.TrimSpace(id)
+		if id != "" && valid[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func nonNilStrings(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
 }
 
 func nonEmptyOrNone(v string) string {
