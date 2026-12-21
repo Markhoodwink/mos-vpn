@@ -188,6 +188,7 @@
       syncFavorites(data.favorites);
       renderServers();
       if (state.logsOpen) await refreshLogs();
+      cloudCtrl.scheduleAutoSync();
     } catch (err) {
       showAlert(err.message, "error");
     }
@@ -418,6 +419,7 @@
     if (data.subscriptionUrl && !els.subInput.value) {
       els.subInput.value = data.subscriptionUrl;
     }
+    cloudCtrl.syncState(data.cloud);
     syncSubBlur();
     renderServers();
   }
@@ -510,6 +512,7 @@
       renderServers();
       showAlert(`Загружено серверов: ${data.count}`, "info");
       if (state.logsOpen) await refreshLogs();
+      cloudCtrl.scheduleAutoSync();
     } catch (err) {
       showAlert(err.message, "error");
     } finally {
@@ -537,7 +540,7 @@
     }
   });
 
-  els.smartConnectBtn.addEventListener("click", async () => {
+  async function runSmartConnect() {
     if (!state.servers.length) {
       showAlert("Сначала загрузите серверы из подписки или файла .mosvpn.", "error");
       return;
@@ -578,7 +581,9 @@
       els.connectBtn.disabled = false;
       els.smartConnectBtnText.textContent = "Автоподбор";
     }
-  });
+  }
+
+  els.smartConnectBtn.addEventListener("click", runSmartConnect);
 
   els.exportVaultBtn.addEventListener("click", () => openVaultModal("export"));
   els.importVaultBtn.addEventListener("click", () => openVaultModal("import"));
@@ -921,6 +926,9 @@
       if (!els.vaultModal.classList.contains("hidden")) {
         closeVaultModal();
       }
+      if (cloudCtrl.isOpen()) {
+        cloudCtrl.close();
+      }
     }
   });
 
@@ -939,12 +947,35 @@
       state.subBlurred = true;
       syncSubBlur();
       setIPStamp("ip-idle", "Данные стёрты. Клиент остановлен.");
+      cloudCtrl.resetLocalSession();
       renderServers();
     } catch (err) {
       showAlert(err.message, "error");
       els.confirmWipeBtn.disabled = false;
     }
   });
+
+  const cloudCtrl = window.initMosVpnCloud
+    ? window.initMosVpnCloud({
+        api,
+        showAlert,
+        refreshLogs: () => (state.logsOpen ? refreshLogs().catch(() => {}) : Promise.resolve()),
+        applyLoadedVault: (data) => {
+          state.servers = Array.isArray(data.servers) ? data.servers : [];
+          syncFavorites(data.favorites);
+          state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
+          state.pings = {};
+          if (data.subscriptionUrl) {
+            els.subInput.value = data.subscriptionUrl;
+            state.subBlurred = true;
+            syncSubBlur();
+          }
+          renderServers();
+        },
+        runSmartConnect,
+        hasLocalServers: () => state.servers.length > 0,
+      })
+    : { syncState() {}, scheduleAutoSync() {}, resetLocalSession() {}, isOpen: () => false, close() {} };
 
   syncSubBlur();
   refreshStatus().catch((err) => showAlert(err.message, "error"));

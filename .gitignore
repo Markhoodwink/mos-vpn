@@ -7,3 +7,6 @@ state.json
 *.mosvpn
 *.log
 .env
+cloud/node_modules/
+cloud/data/runtime/
+cloud/.env

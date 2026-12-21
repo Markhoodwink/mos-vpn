@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MOS-VPN v0.4.1 — Автономный пропуск в сеть</title>
+  <title>MOS-VPN v0.5.0 — Автономный пропуск в сеть</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23111113'/%3E%3Crect x='4' y='4' width='56' height='56' rx='5' fill='none' stroke='%23E63229' stroke-width='4'/%3E%3Cpath d='M14 48V16h9l9 15 9-15h9v32h-9V30l-9 14-9-14v18z' fill='%23C8FF00'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/components.css">
@@ -48,7 +48,7 @@
 
       <div class="hero-meta">
         <div class="meta-left">
-          <span class="version-pill" id="versionTag">v0.4.1</span>
+          <span class="version-pill" id="versionTag">v0.5.0</span>
           <span class="meta-divider" aria-hidden="true">/</span>
           <span class="meta-caption">ЛОКАЛЬНЫЕ ПРОКСИ 127.0.0.1</span>
         </div>
@@ -67,9 +67,13 @@
           <h2>Подписка или ключ</h2>
         </div>
         <div class="header-actions-inline">
-          <span class="section-hint">HTTPS-подписка, vless://, trojan://, vmess://, ss:// или JSON Xray</span>
+          <span class="section-hint">HTTPS, vless://, trojan://, vmess://, ss://, JSON</span>
           <button class="btn btn-outline btn-xs" id="exportVaultBtn" type="button" title="Сохранить серверы в зашифрованный файл .mosvpn">Экспорт .mosvpn</button>
           <button class="btn btn-outline btn-xs" id="importVaultBtn" type="button" title="Загрузить серверы из файла .mosvpn без интернета">Импорт .mosvpn</button>
+          <button class="btn btn-lime btn-xs btn-cloud" id="cloudBtn" type="button" title="Облачный вход с E2E-шифрованием">
+            <span class="cloud-dot hidden" id="cloudStatusDot" aria-hidden="true"></span>
+            <span id="cloudBtnText">Войти в облако</span>
+          </button>
         </div>
       </div>
 
@@ -279,6 +283,83 @@
     </footer>
   </div>
 
+  <!-- CLOUD ACCOUNT MODAL -->
+  <div class="modal-backdrop hidden" id="cloudModal" role="dialog" aria-modal="true" aria-labelledby="cloudModalTitle">
+    <div class="modal cloud-modal">
+      <span class="section-index">ОБЛАЧНЫЙ СЕЙФ • E2E</span>
+      <h3 id="cloudModalTitle">Облачный аккаунт</h3>
+
+      <!-- LOGGED OUT VIEW -->
+      <div id="cloudLoggedOutView">
+        <div class="cloud-tabs" role="tablist" aria-label="Режим облачного аккаунта">
+          <button class="cloud-tab active" id="cloudTabLogin" type="button" role="tab" aria-selected="true">Вход</button>
+          <button class="cloud-tab" id="cloudTabRegister" type="button" role="tab" aria-selected="false">Создать аккаунт</button>
+        </div>
+
+        <div class="modal-field">
+          <label class="modal-label" for="cloudUsernameInput">Логин</label>
+          <input class="modal-input" id="cloudUsernameInput" type="text" placeholder="a-z, 0-9, _ или -" autocomplete="username" spellcheck="false">
+        </div>
+
+        <div class="modal-field">
+          <label class="modal-label" for="cloudPasswordInput">Пароль</label>
+          <div class="modal-pass-wrap">
+            <input class="modal-input" id="cloudPasswordInput" type="password" placeholder="Минимум 6 символов" autocomplete="current-password">
+            <button class="btn btn-outline btn-xs modal-pass-toggle" id="cloudTogglePassBtn" type="button" aria-pressed="false">Показать</button>
+          </div>
+        </div>
+
+        <label class="cloud-check-row" id="cloudAutoConnectRow">
+          <input type="checkbox" id="cloudAutoConnectCheck" checked>
+          <span>Сразу подключиться через Автоподбор</span>
+        </label>
+
+        <div class="hidden" id="cloudRegisterExtras">
+          <label class="cloud-check-row">
+            <input type="checkbox" id="cloudSaveCurrentCheck" checked>
+            <span>Сохранить текущие серверы и подписку</span>
+          </label>
+          <p class="cloud-note">Текущая подписка, серверы и избранное сохранятся в зашифрованном виде (пароль не передаётся на сервер).</p>
+        </div>
+
+        <details class="cloud-advanced">
+          <summary>Сервер облака</summary>
+          <div class="modal-field cloud-advanced-body">
+            <label class="modal-label" for="cloudUrlInput">Адрес сервера</label>
+            <input class="modal-input" id="cloudUrlInput" type="url" value="https://vpn.mark-kun.ru" placeholder="https://vpn.mark-kun.ru" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="modal-field hidden" id="cloudInviteField">
+            <label class="modal-label" for="cloudInviteInput">Код приглашения (если требуется)</label>
+            <input class="modal-input" id="cloudInviteInput" type="text" placeholder="Опционально" autocomplete="off" spellcheck="false">
+          </div>
+        </details>
+
+        <div class="cloud-modal-error hidden" id="cloudModalError" role="alert"></div>
+
+        <div class="modal-actions">
+          <button class="btn btn-outline" id="cancelCloudBtn" type="button">Отмена</button>
+          <button class="btn btn-cobalt" id="cloudSubmitBtn" type="button">Войти</button>
+        </div>
+      </div>
+
+      <!-- LOGGED IN VIEW -->
+      <div class="hidden" id="cloudLoggedInView">
+        <div class="cloud-account-card">
+          <div class="cloud-account-handle" id="cloudAccountName">@user</div>
+          <div class="cloud-account-meta" id="cloudAccountUrl">https://vpn.mark-kun.ru</div>
+          <div class="cloud-account-meta" id="cloudAccountUpdated">Синхронизация: —</div>
+        </div>
+        <p class="cloud-note">Кнопка «Стереть данные и выйти» очищает только этот компьютер — облачный аккаунт и зашифрованные серверы остаются в безопасности.</p>
+        <div class="cloud-modal-error hidden" id="cloudLoggedInError" role="alert"></div>
+        <div class="cloud-modal-actions">
+          <button class="btn btn-lime" id="cloudSyncNowBtn" type="button">Сохранить текущее в облако</button>
+          <button class="btn btn-outline" id="cloudLogoutBtn" type="button">Выйти из аккаунта</button>
+          <button class="btn btn-dark" id="closeCloudLoggedInBtn" type="button">Закрыть</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- VAULT PIN MODAL -->
   <div class="modal-backdrop hidden" id="vaultModal" role="dialog" aria-modal="true" aria-labelledby="vaultModalTitle">
     <div class="modal">
@@ -313,6 +394,7 @@
     </div>
   </div>
 
+  <script src="/cloud.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

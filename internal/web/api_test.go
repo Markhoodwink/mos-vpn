@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Markhoodwink/mos-vpn/internal/engine"
@@ -16,7 +19,7 @@ func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	store := state.NewStoreWithDir(t.TempDir())
 	mgr := engine.NewManager()
-	return NewServer("0.4.1", mgr, store, nil)
+	return NewServer("0.5.0", mgr, store, nil)
 }
 
 func TestAPIHealthAndStatus(t *testing.T) {
@@ -33,7 +36,7 @@ func TestAPIHealthAndStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
 		t.Fatalf("unmarshal health: %v", err)
 	}
-	if health["ok"] != true || health["version"] != "0.4.1" {
+	if health["ok"] != true || health["version"] != "0.5.0" {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
@@ -118,11 +121,14 @@ func TestEmbeddedWebUISelfContained(t *testing.T) {
 	htmlBody := recHTML.Body.String()
 	for _, want := range []string{
 		"MOS-VPN",
-		"v0.4.1",
+		"v0.5.0",
 		"toggleSubBlurBtn",
 		"Показать",
 		"exportVaultBtn",
 		"importVaultBtn",
+		"cloudBtn",
+		"Войти в облако",
+		"cloudModal",
 		"smartConnectBtn",
 		"favFilterChip",
 		"Только избранные",
@@ -153,12 +159,20 @@ func TestEmbeddedWebUISelfContained(t *testing.T) {
 		}
 	}
 
-	// Проверка JS
-	recJS := httptest.NewRecorder()
-	reqJS := httptest.NewRequest(http.MethodGet, "/app.js", nil)
-	srv.Handler().ServeHTTP(recJS, reqJS)
-	if recJS.Code != http.StatusOK {
-		t.Fatalf("expected 200 on /app.js, got %d", recJS.Code)
+	// Проверка JS (app.js и cloud.js)
+	for _, jsPath := range []string{"/app.js", "/cloud.js"} {
+		recJS := httptest.NewRecorder()
+		reqJS := httptest.NewRequest(http.MethodGet, jsPath, nil)
+		srv.Handler().ServeHTTP(recJS, reqJS)
+		if recJS.Code != http.StatusOK {
+			t.Fatalf("expected 200 on %s, got %d", jsPath, recJS.Code)
+		}
+		jsBody := strings.ToLower(recJS.Body.String())
+		for _, forbidden := range []string{"fonts.googleapis.com", "fonts.gstatic.com", "cdn.jsdelivr.net", "unpkg.com"} {
+			if strings.Contains(jsBody, forbidden) {
+				t.Fatalf("%s must be 100%% offline, found forbidden CDN %q", jsPath, forbidden)
+			}
+		}
 	}
 }
 
@@ -352,5 +366,192 @@ func TestAPIFavoritesAndVaultPersistence(t *testing.T) {
 	}
 	if togResp.Favorite || len(togResp.Favorites) != 0 {
 		t.Fatalf("expected favorite removed after toggle, got %+v", togResp)
+	}
+}
+
+func TestAPICloudRegisterLoginSyncLogoutAndWipe(t *testing.T) {
+	type mockUser struct {
+		authKey string
+		vault   json.RawMessage
+		updated string
+	}
+	var (
+		mu    sync.Mutex
+		users = map[string]*mockUser{}
+	)
+	mockCloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var username, authKey string
+		_ = json.Unmarshal(body["username"], &username)
+		_ = json.Unmarshal(body["auth_key"], &authKey)
+		w.Header().Set("Content-Type", "application/json")
+
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/api/auth/register":
+			if _, exists := users[username]; exists {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"ok":false,"error":"Этот логин уже занят"}`))
+				return
+			}
+			u := &mockUser{authKey: authKey, vault: body["encrypted_vault"], updated: "2026-12-21T15:00:00Z"}
+			users[username] = u
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "username": username, "updated_at": u.updated})
+		case "/api/auth/login":
+			u, exists := users[username]
+			if !exists || u.authKey != authKey {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"ok":false,"error":"Неверный логин или пароль"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "username": username, "encrypted_vault": u.vault, "updated_at": u.updated})
+		case "/api/vault/save":
+			u, exists := users[username]
+			if !exists || u.authKey != authKey {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"ok":false,"error":"Неверный логин или пароль"}`))
+				return
+			}
+			u.vault = body["encrypted_vault"]
+			u.updated = "2026-12-21T15:05:00Z"
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "updated_at": u.updated})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer mockCloud.Close()
+
+	srcDir := t.TempDir()
+	srcSrv := NewServer("0.5.0", engine.NewManager(), state.NewStoreWithDir(srcDir), nil)
+
+	// Загружаем подписку (серверы) и закрепляем избранное.
+	subInput := `{"input":"vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=tls&type=tcp#CloudDE\nvless://11111111-2222-3333-4444-555555555555@198.51.100.11:2053?security=tls&type=grpc#CloudNO"}`
+	recSub := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recSub, httptest.NewRequest(http.MethodPost, "/api/subscription", bytes.NewBufferString(subInput)))
+	if recSub.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/subscription, got %d", recSub.Code)
+	}
+	var subResp struct {
+		Servers []struct {
+			ID string `json:"id"`
+		} `json:"servers"`
+	}
+	if err := json.Unmarshal(recSub.Body.Bytes(), &subResp); err != nil || len(subResp.Servers) != 2 {
+		t.Fatalf("expected 2 servers, err=%v", err)
+	}
+	favBody, _ := json.Marshal(map[string]any{"server_id": subResp.Servers[1].ID, "favorite": true})
+	recFav := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recFav, httptest.NewRequest(http.MethodPost, "/api/favorites", bytes.NewReader(favBody)))
+	if recFav.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/favorites, got %d", recFav.Code)
+	}
+
+	// Регистрируем облачный аккаунт с сохранением текущих данных.
+	const pass = "SchoolPass123"
+	regBody, _ := json.Marshal(map[string]any{
+		"username":     "mark_cloud",
+		"password":     pass,
+		"cloud_url":    mockCloud.URL,
+		"save_current": true,
+	})
+	recReg := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recReg, httptest.NewRequest(http.MethodPost, "/api/cloud/register", bytes.NewReader(regBody)))
+	if recReg.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/cloud/register, got %d: %s", recReg.Code, recReg.Body.String())
+	}
+
+	// Проверяем state.json на диске: НИКАКИХ паролей или ключей.
+	stateBytes, err := os.ReadFile(filepath.Join(srcDir, "state.json"))
+	if err != nil {
+		t.Fatalf("expected state.json to exist: %v", err)
+	}
+	stateStr := string(stateBytes)
+	for _, forbidden := range []string{pass, "auth_key", "authKey", "enc_key", "encKey"} {
+		if strings.Contains(stateStr, forbidden) {
+			t.Fatalf("state.json must never persist %q!", forbidden)
+		}
+	}
+
+	// /api/status должен сообщать cloud.logged_in = true.
+	recStatus := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recStatus, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	var stResp struct {
+		Cloud struct {
+			LoggedIn bool   `json:"logged_in"`
+			Username string `json:"username"`
+			CloudURL string `json:"cloud_url"`
+		} `json:"cloud"`
+	}
+	if err := json.Unmarshal(recStatus.Body.Bytes(), &stResp); err != nil {
+		t.Fatalf("unmarshal status: %v", err)
+	}
+	if !stResp.Cloud.LoggedIn || stResp.Cloud.Username != "mark_cloud" || stResp.Cloud.CloudURL != mockCloud.URL {
+		t.Fatalf("unexpected cloud status: %+v", stResp.Cloud)
+	}
+
+	// На втором "школьном" клиенте входим в аккаунт и проверяем восстановление серверов и избранного.
+	dstSrv := NewServer("0.5.0", engine.NewManager(), state.NewStoreWithDir(t.TempDir()), nil)
+	loginBody, _ := json.Marshal(map[string]any{
+		"username":  "mark_cloud",
+		"password":  pass,
+		"cloud_url": mockCloud.URL,
+	})
+	recLogin := httptest.NewRecorder()
+	dstSrv.Handler().ServeHTTP(recLogin, httptest.NewRequest(http.MethodPost, "/api/cloud/login", bytes.NewReader(loginBody)))
+	if recLogin.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/cloud/login, got %d: %s", recLogin.Code, recLogin.Body.String())
+	}
+	var loginResp struct {
+		ServersCount int      `json:"servers_count"`
+		Favorites    []string `json:"favorites"`
+	}
+	if err := json.Unmarshal(recLogin.Body.Bytes(), &loginResp); err != nil {
+		t.Fatalf("unmarshal login response: %v", err)
+	}
+	if loginResp.ServersCount != 2 || len(loginResp.Favorites) != 1 || loginResp.Favorites[0] != subResp.Servers[1].ID {
+		t.Fatalf("unexpected login restore payload: %+v", loginResp)
+	}
+
+	// Обновляем избранное и синхронизируем без повторного ввода пароля.
+	favBody2, _ := json.Marshal(map[string]any{"server_id": subResp.Servers[0].ID, "favorite": true})
+	dstSrv.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/favorites", bytes.NewReader(favBody2)))
+	recSync := httptest.NewRecorder()
+	dstSrv.Handler().ServeHTTP(recSync, httptest.NewRequest(http.MethodPost, "/api/cloud/sync", bytes.NewBufferString(`{}`)))
+	if recSync.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/cloud/sync, got %d: %s", recSync.Code, recSync.Body.String())
+	}
+
+	// Выход очищает RAM-сессию, повторный /api/cloud/sync возвращает 401.
+	recLogout := httptest.NewRecorder()
+	dstSrv.Handler().ServeHTTP(recLogout, httptest.NewRequest(http.MethodPost, "/api/cloud/logout", bytes.NewBufferString(`{}`)))
+	if recLogout.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/cloud/logout, got %d", recLogout.Code)
+	}
+	recSyncAfter := httptest.NewRecorder()
+	dstSrv.Handler().ServeHTTP(recSyncAfter, httptest.NewRequest(http.MethodPost, "/api/cloud/sync", bytes.NewBufferString(`{}`)))
+	if recSyncAfter.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on /api/cloud/sync after logout, got %d", recSyncAfter.Code)
+	}
+
+	// wipe-exit на srcSrv очищает RAM-сессию, но НЕ удаляет облачный аккаунт.
+	recWipe := httptest.NewRecorder()
+	srcSrv.Handler().ServeHTTP(recWipe, httptest.NewRequest(http.MethodPost, "/api/wipe-exit", bytes.NewBufferString(`{}`)))
+	if recWipe.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/wipe-exit, got %d", recWipe.Code)
+	}
+	if srcSrv.cloudSession.Info("").LoggedIn {
+		t.Fatal("expected cloud session cleared after wipe-exit")
+	}
+	mu.Lock()
+	_, stillExists := users["mark_cloud"]
+	mu.Unlock()
+	if !stillExists {
+		t.Fatal("wipe-exit must NOT delete the remote cloud account")
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Markhoodwink/mos-vpn/internal/browser"
+	"github.com/Markhoodwink/mos-vpn/internal/cloud"
 	"github.com/Markhoodwink/mos-vpn/internal/engine"
 	"github.com/Markhoodwink/mos-vpn/internal/state"
 	"github.com/Markhoodwink/mos-vpn/internal/sub"
@@ -23,10 +24,11 @@ var staticFS embed.FS
 
 // Server обслуживает встроенный русский веб-интерфейс и HTTP API.
 type Server struct {
-	version string
-	engine  *engine.Manager
-	store   *state.Store
-	onExit  func()
+	version      string
+	engine       *engine.Manager
+	store        *state.Store
+	cloudSession *cloud.Session
+	onExit       func()
 
 	mu    sync.Mutex
 	state state.AppState
@@ -36,12 +38,13 @@ type Server struct {
 // NewServer создаёт HTTP-сервер панели управления MOS-VPN.
 func NewServer(version string, eng *engine.Manager, store *state.Store, onExit func()) *Server {
 	s := &Server{
-		version: version,
-		engine:  eng,
-		store:   store,
-		onExit:  onExit,
-		state:   state.AppState{DirectRU: true},
-		mux:     http.NewServeMux(),
+		version:      version,
+		engine:       eng,
+		store:        store,
+		cloudSession: cloud.NewSession(),
+		onExit:       onExit,
+		state:        state.AppState{DirectRU: true},
+		mux:          http.NewServeMux(),
 	}
 
 	if store != nil {
@@ -99,6 +102,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/diagnostics", s.handleDiagnostics)
 	s.mux.HandleFunc("POST /api/vault/export", s.handleVaultExport)
 	s.mux.HandleFunc("POST /api/vault/import", s.handleVaultImport)
+	s.mux.HandleFunc("POST /api/cloud/register", s.handleCloudRegister)
+	s.mux.HandleFunc("POST /api/cloud/login", s.handleCloudLogin)
+	s.mux.HandleFunc("POST /api/cloud/sync", s.handleCloudSync)
+	s.mux.HandleFunc("POST /api/cloud/logout", s.handleCloudLogout)
 	s.mux.HandleFunc("POST /api/wipe-exit", s.handleWipeExit)
 }
 
@@ -149,6 +156,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"detected_upstream_proxy": engine.RedactProxyURL(sysproxy.DetectUpstreamProxy()),
 		"sysProxySupported":       sysproxy.IsSupported(),
 		"sysProxyLabel":           sysproxy.PlatformLabel(),
+		"cloud":                   s.cloudStatusPayload(st.CloudURL),
 	})
 }
 
@@ -812,6 +820,9 @@ func nonEmptyOrNone(v string) string {
 }
 
 func (s *Server) handleWipeExit(w http.ResponseWriter, r *http.Request) {
+	if s.cloudSession != nil {
+		s.cloudSession.Clear()
+	}
 	_ = sysproxy.Disable()
 	_ = s.engine.Stop()
 	_ = browser.CleanupProfile()

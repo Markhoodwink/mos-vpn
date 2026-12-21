@@ -21,6 +21,7 @@ type AppState struct {
 	DebugLogs        bool             `json:"debug_logs"`
 	UpstreamProxy    string           `json:"upstream_proxy,omitempty"`
 	Favorites        []string         `json:"favorites,omitempty"`
+	CloudURL         string           `json:"cloud_url,omitempty"`
 }
 
 // Store управляет чтением, записью и полным удалением state.json.

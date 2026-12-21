@@ -1,0 +1,56 @@
+name: Тестирование и деплой MOS-VPN Cloud
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "cloud/**"
+  workflow_dispatch:
+
+jobs:
+  test-and-deploy:
+    name: Тесты и деплой бэкенда vpn.mark-kun.ru
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Загрузка исходного кода
+        uses: actions/checkout@v4
+
+      - name: Настройка Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: cloud/package-lock.json
+
+      - name: Установка зависимостей и запуск тестов
+        working-directory: cloud
+        run: |
+          npm ci
+          npm test
+
+      - name: Деплой на VPS через SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: update-mos-vpn-cloud
+
+      - name: Smoke-проверка https://vpn.mark-kun.ru/api/health
+        run: |
+          curl -fsS --retry 3 --retry-delay 2 https://vpn.mark-kun.ru/api/health
+          echo ""
+
+      - name: Уведомление в ntfy о результате деплоя
+        if: always()
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            MSG="GitHub Actions: MOS-VPN Cloud (vpn.mark-kun.ru) успешно протестирован, развёрнут на VPS и прошёл проверку /api/health."
+            PRIO="default"
+          else
+            MSG="GitHub Actions: ошибка при тестировании или деплое MOS-VPN Cloud (статус: ${{ job.status }})."
+            PRIO="high"
+          fi
+          curl -fsS -H "Title: MOS-VPN Cloud CI" -H "Priority: ${PRIO}" -d "${MSG}" https://ntfy.sh/agent_work || true
