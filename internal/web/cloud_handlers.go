@@ -240,10 +240,9 @@ func (s *Server) handleCloudLogin(w http.ResponseWriter, r *http.Request) {
 		"cloud":            s.cloudSession.Info(stCopy.CloudURL),
 		"servers":          stCopy.Servers,
 		"selectedServerId": stCopy.SelectedServerID,
-		"subscriptionUrl":  stCopy.SubscriptionURL,
 		"favorites":        nonNilStrings(stCopy.Favorites),
 		"servers_count":    len(payload.Servers),
-		"has_subscription": strings.TrimSpace(payload.SubscriptionURL) != "",
+		"has_subscription": strings.TrimSpace(stCopy.SubscriptionURL) != "",
 		"updated_at":       res.UpdatedAt,
 	})
 }

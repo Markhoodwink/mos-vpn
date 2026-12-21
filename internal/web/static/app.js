@@ -11,7 +11,8 @@
     searchQuery: "",
     filterMode: "all",
     logsOpen: false,
-    subBlurred: true,
+    hasSubscription: false,
+    subEditMode: false,
     rawLogsText: "",
     upstreamProxy: "",
     detectedUpstreamProxy: "",
@@ -29,11 +30,12 @@
     alertBox: document.getElementById("alertBox"),
     alertText: document.getElementById("alertText"),
     alertCloseBtn: document.getElementById("alertCloseBtn"),
+    subInputWrap: document.getElementById("subInputWrap"),
     subInput: document.getElementById("subInput"),
-    toggleSubBlurBtn: document.getElementById("toggleSubBlurBtn"),
-    toggleSubBlurText: document.getElementById("toggleSubBlurText"),
-    subEyeIcon: document.getElementById("subEyeIcon"),
-    subEyeOffIcon: document.getElementById("subEyeOffIcon"),
+    refreshSubBtn: document.getElementById("refreshSubBtn"),
+    refreshSubBtnText: document.getElementById("refreshSubBtnText"),
+    replaceSubBtn: document.getElementById("replaceSubBtn"),
+    cancelReplaceSubBtn: document.getElementById("cancelReplaceSubBtn"),
     loadSubBtn: document.getElementById("loadSubBtn"),
     exportVaultBtn: document.getElementById("exportVaultBtn"),
     importVaultBtn: document.getElementById("importVaultBtn"),
@@ -108,22 +110,31 @@
     els.ipBoxText.textContent = text;
   }
 
-  function syncSubBlur() {
-    const hasText = els.subInput.value.length > 0;
-    const applyBlur = state.subBlurred && hasText;
-    els.subInput.classList.toggle("is-blurred", applyBlur);
-    els.toggleSubBlurBtn.setAttribute("aria-pressed", String(state.subBlurred));
-    if (state.subBlurred) {
-      els.toggleSubBlurText.textContent = "Показать";
-      els.toggleSubBlurBtn.title = "Показать ссылку подписки";
-      els.subEyeIcon.classList.remove("hidden");
-      els.subEyeOffIcon.classList.add("hidden");
-    } else {
-      els.toggleSubBlurText.textContent = "Скрыть";
-      els.toggleSubBlurBtn.title = "Скрыть ссылку подписки";
-      els.subEyeIcon.classList.add("hidden");
-      els.subEyeOffIcon.classList.remove("hidden");
-    }
+  function applyServerPayload(data) {
+    state.servers = Array.isArray(data.servers) ? data.servers : [];
+    syncFavorites(data.favorites);
+    state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
+    state.pings = {};
+    state.hasSubscription = Boolean(data.has_subscription);
+    state.subEditMode = false;
+    els.subInput.value = "";
+    syncSubUI();
+    renderServers();
+  }
+
+  function syncSubUI() {
+    const locked = state.hasSubscription && !state.subEditMode;
+    els.subInput.readOnly = locked;
+    els.subInput.placeholder = locked
+      ? "🔒 Ссылка скрыта и защищена (серверы загружены)"
+      : "Вставьте ссылку подписки (https://...) или ключ (vless://...)";
+    if (locked) els.subInput.value = "";
+    els.subInput.classList.toggle("is-blurred", !locked && els.subInput.value.length > 0);
+    if (els.subInputWrap) els.subInputWrap.classList.toggle("is-locked", locked);
+    els.refreshSubBtn.classList.toggle("hidden", !locked);
+    els.replaceSubBtn.classList.toggle("hidden", !locked);
+    els.cancelReplaceSubBtn.classList.toggle("hidden", locked || !state.hasSubscription);
+    els.loadSubBtn.classList.toggle("hidden", locked);
   }
 
   async function api(path, options = {}) {
@@ -416,11 +427,12 @@
       els.socksBadge.dataset.addr = data.socksProxy;
     }
     if (data.sysProxyLabel) els.sysProxyLabel.textContent = data.sysProxyLabel;
-    if (data.subscriptionUrl && !els.subInput.value) {
-      els.subInput.value = data.subscriptionUrl;
+    state.hasSubscription = Boolean(data.has_subscription);
+    if (state.hasSubscription && !state.subEditMode) {
+      els.subInput.value = "";
     }
     cloudCtrl.syncState(data.cloud);
-    syncSubBlur();
+    syncSubUI();
     renderServers();
   }
 
@@ -481,17 +493,44 @@
   els.socksBadge.addEventListener("click", () => copyProxyAddress(els.socksBadge, "SOCKS5-прокси"));
   els.alertCloseBtn.addEventListener("click", () => showAlert(""));
 
-  els.toggleSubBlurBtn.addEventListener("click", () => {
-    state.subBlurred = !state.subBlurred;
-    syncSubBlur();
-  });
-
-  els.subInput.addEventListener("input", syncSubBlur);
+  els.subInput.addEventListener("input", syncSubUI);
   els.subInput.addEventListener("paste", () => {
-    if (state.subBlurred) {
+    if (!els.subInput.readOnly) {
       els.subInput.classList.add("is-blurred");
     }
-    queueMicrotask(syncSubBlur);
+    queueMicrotask(syncSubUI);
+  });
+
+  els.replaceSubBtn.addEventListener("click", () => {
+    state.subEditMode = true;
+    els.subInput.value = "";
+    syncSubUI();
+    els.subInput.focus();
+  });
+
+  els.cancelReplaceSubBtn.addEventListener("click", () => {
+    state.subEditMode = false;
+    els.subInput.value = "";
+    syncSubUI();
+  });
+
+  els.refreshSubBtn.addEventListener("click", async () => {
+    els.refreshSubBtn.disabled = true;
+    els.refreshSubBtnText.textContent = "Обновляем...";
+    showAlert("Обновление серверов по сохранённой подписке...", "info");
+    try {
+      const data = await api("/api/subscription/refresh", { method: "POST", body: "{}" });
+      applyServerPayload(data);
+      showAlert(`Подписка обновлена. Серверов: ${data.count}`, "info");
+      if (state.logsOpen) await refreshLogs();
+      cloudCtrl.scheduleAutoSync();
+    } catch (err) {
+      showAlert(err.message, "error");
+      if (state.logsOpen) await refreshLogs();
+    } finally {
+      els.refreshSubBtn.disabled = false;
+      els.refreshSubBtnText.textContent = "Обновить";
+    }
   });
 
   els.loadSubBtn.addEventListener("click", async () => {
@@ -499,17 +538,8 @@
     els.loadSubBtn.disabled = true;
     showAlert("Загрузка и разбор серверов...", "info");
     try {
-      const data = await api("/api/subscription", {
-        method: "POST",
-        body: JSON.stringify({ input }),
-      });
-      state.servers = data.servers || [];
-      syncFavorites(data.favorites);
-      state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
-      state.pings = {};
-      state.subBlurred = true;
-      syncSubBlur();
-      renderServers();
+      const data = await api("/api/subscription", { method: "POST", body: JSON.stringify({ input }) });
+      applyServerPayload(data);
       showAlert(`Загружено серверов: ${data.count}`, "info");
       if (state.logsOpen) await refreshLogs();
       cloudCtrl.scheduleAutoSync();
@@ -628,20 +658,8 @@
           throw new Error("Выберите файл .mosvpn для импорта.");
         }
         const rawText = await file.text();
-        const data = await api("/api/vault/import", {
-          method: "POST",
-          body: JSON.stringify({ pin, data: rawText }),
-        });
-        state.servers = data.servers || [];
-        syncFavorites(data.favorites);
-        state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
-        state.pings = {};
-        if (data.subscriptionUrl) {
-          els.subInput.value = data.subscriptionUrl;
-          state.subBlurred = true;
-          syncSubBlur();
-        }
-        renderServers();
+        const data = await api("/api/vault/import", { method: "POST", body: JSON.stringify({ pin, data: rawText }) });
+        applyServerPayload(data);
         closeVaultModal();
         showAlert(`Загружено серверов из сейфа: ${data.count}`, "info");
       }
@@ -944,8 +962,9 @@
       state.selectedServerId = "";
       state.sysProxyEnabled = false;
       els.subInput.value = "";
-      state.subBlurred = true;
-      syncSubBlur();
+      state.hasSubscription = false;
+      state.subEditMode = false;
+      syncSubUI();
       setIPStamp("ip-idle", "Данные стёрты. Клиент остановлен.");
       cloudCtrl.resetLocalSession();
       renderServers();
@@ -960,23 +979,12 @@
         api,
         showAlert,
         refreshLogs: () => (state.logsOpen ? refreshLogs().catch(() => {}) : Promise.resolve()),
-        applyLoadedVault: (data) => {
-          state.servers = Array.isArray(data.servers) ? data.servers : [];
-          syncFavorites(data.favorites);
-          state.selectedServerId = data.selectedServerId || (state.servers[0]?.id || "");
-          state.pings = {};
-          if (data.subscriptionUrl) {
-            els.subInput.value = data.subscriptionUrl;
-            state.subBlurred = true;
-            syncSubBlur();
-          }
-          renderServers();
-        },
+        applyLoadedVault: (data) => applyServerPayload(data),
         runSmartConnect,
         hasLocalServers: () => state.servers.length > 0,
       })
     : { syncState() {}, scheduleAutoSync() {}, resetLocalSession() {}, isOpen: () => false, close() {} };
 
-  syncSubBlur();
+  syncSubUI();
   refreshStatus().catch((err) => showAlert(err.message, "error"));
 })();

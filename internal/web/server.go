@@ -89,6 +89,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)
 	s.mux.HandleFunc("POST /api/subscription", s.handleSubscription)
+	s.mux.HandleFunc("POST /api/subscription/refresh", s.handleSubscriptionRefresh)
 	s.mux.HandleFunc("POST /api/ping", s.handlePing)
 	s.mux.HandleFunc("POST /api/connect", s.handleConnect)
 	s.mux.HandleFunc("POST /api/smart-connect", s.handleSmartConnect)
@@ -145,7 +146,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"httpProxy":               engStatus.HTTPProxy,
 		"socksProxy":              engStatus.SOCKSProxy,
 		"lastError":               engStatus.LastError,
-		"subscriptionUrl":         st.SubscriptionURL,
+		"has_subscription":        strings.TrimSpace(st.SubscriptionURL) != "",
 		"servers":                 st.Servers,
 		"selectedServerId":        st.SelectedServerID,
 		"favorites":               nonNilStrings(st.Favorites),
@@ -231,6 +232,73 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 		"servers":          servers,
 		"selectedServerId": stCopy.SelectedServerID,
 		"favorites":        nonNilStrings(stCopy.Favorites),
+		"has_subscription": strings.TrimSpace(stCopy.SubscriptionURL) != "",
+		"count":            len(servers),
+	})
+}
+
+func (s *Server) handleSubscriptionRefresh(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	rawURL := strings.TrimSpace(s.state.SubscriptionURL)
+	s.mu.Unlock()
+
+	if rawURL == "" {
+		writeError(w, http.StatusBadRequest, "Нет сохранённой подписки для обновления")
+		return
+	}
+
+	lower := strings.ToLower(rawURL)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		writeError(w, http.StatusBadRequest, "Сохранённая подписка не является HTTP(S)-ссылкой")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	body, host, err := sub.FetchSubscription(ctx, rawURL)
+	if err != nil {
+		s.engine.AddLog("error", fmt.Sprintf("Ошибка обновления подписки: %v", err))
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	servers, err := sub.ParseInput(body)
+	if err != nil {
+		s.engine.AddLog("error", fmt.Sprintf("Ошибка разбора серверов при обновлении: %v", err))
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	s.mu.Lock()
+	prevSelected := s.state.SelectedServerID
+	nextSelected := servers[0].ID
+	for _, srv := range servers {
+		if srv.ID == prevSelected {
+			nextSelected = prevSelected
+			break
+		}
+	}
+	s.state.SubscriptionHost = host
+	s.state.Servers = servers
+	s.state.SelectedServerID = nextSelected
+	s.state.Favorites = filterFavoritesForServers(s.state.Favorites, servers)
+	stCopy := s.state
+	s.mu.Unlock()
+
+	if s.store != nil {
+		if err := s.store.Save(stCopy); err != nil {
+			s.engine.AddLog("warn", fmt.Sprintf("Не удалось сохранить обновлённый список серверов: %v", err))
+		}
+	}
+
+	s.engine.AddLog("info", fmt.Sprintf("Подписка обновлена, загружено серверов: %d", len(servers)))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":               true,
+		"servers":          servers,
+		"selectedServerId": stCopy.SelectedServerID,
+		"favorites":        nonNilStrings(stCopy.Favorites),
+		"has_subscription": true,
 		"count":            len(servers),
 	})
 }
@@ -776,8 +844,8 @@ func (s *Server) handleVaultImport(w http.ResponseWriter, r *http.Request) {
 		"ok":               true,
 		"servers":          payload.Servers,
 		"selectedServerId": stCopy.SelectedServerID,
-		"subscriptionUrl":  payload.SubscriptionURL,
 		"favorites":        nonNilStrings(stCopy.Favorites),
+		"has_subscription": strings.TrimSpace(stCopy.SubscriptionURL) != "",
 		"count":            len(payload.Servers),
 	})
 }

@@ -197,39 +197,51 @@
 /* Mechanical Toggle Switch */
 .mech-switch {
   position: relative;
-  display: inline-block;
-  width: 54px;
-  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  width: 48px;
+  height: 26px;
   flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+  line-height: 0;
 }
 
 .mech-switch input {
+  position: absolute;
   opacity: 0;
   width: 0;
   height: 0;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
 }
 
 .mech-track {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  width: 48px;
+  height: 26px;
   cursor: pointer;
   background: var(--ink);
   border: 2px solid var(--ink);
   border-radius: 999px;
-  transition: background 0.14s ease;
+  transition: background-color 0.16s ease;
 }
 
 .mech-track::before {
   content: "";
   position: absolute;
-  height: 20px;
-  width: 20px;
+  box-sizing: border-box;
+  top: 50%;
   left: 3px;
-  top: 3px;
+  width: 16px;
+  height: 16px;
   background: #FFFFFF;
-  border: 2px solid var(--ink);
   border-radius: 50%;
-  transition: transform 0.14s ease;
+  transform: translateY(-50%);
+  transition: left 0.16s ease, background-color 0.16s ease;
 }
 
 .mech-switch input:checked + .mech-track {
@@ -237,7 +249,7 @@
 }
 
 .mech-switch input:checked + .mech-track::before {
-  transform: translateX(24px);
+  left: calc(100% - 19px);
   background: var(--ink);
 }
 

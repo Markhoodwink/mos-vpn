@@ -19,7 +19,7 @@ func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	store := state.NewStoreWithDir(t.TempDir())
 	mgr := engine.NewManager()
-	return NewServer("0.5.0", mgr, store, nil)
+	return NewServer("0.5.1", mgr, store, nil)
 }
 
 func TestAPIHealthAndStatus(t *testing.T) {
@@ -36,7 +36,7 @@ func TestAPIHealthAndStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
 		t.Fatalf("unmarshal health: %v", err)
 	}
-	if health["ok"] != true || health["version"] != "0.5.0" {
+	if health["ok"] != true || health["version"] != "0.5.1" {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
@@ -121,9 +121,12 @@ func TestEmbeddedWebUISelfContained(t *testing.T) {
 	htmlBody := recHTML.Body.String()
 	for _, want := range []string{
 		"MOS-VPN",
-		"v0.5.0",
-		"toggleSubBlurBtn",
-		"Показать",
+		"v0.5.1",
+		"refreshSubBtn",
+		"replaceSubBtn",
+		"cancelReplaceSubBtn",
+		"Обновить",
+		"Заменить",
 		"exportVaultBtn",
 		"importVaultBtn",
 		"cloudBtn",
@@ -138,6 +141,9 @@ func TestEmbeddedWebUISelfContained(t *testing.T) {
 		if !strings.Contains(htmlBody, want) {
 			t.Fatalf("expected %q in index.html", want)
 		}
+	}
+	if strings.Contains(htmlBody, "toggleSubBlurBtn") {
+		t.Fatal("index.html must not contain the reveal/unblur button for exposing the saved subscription URL")
 	}
 	for _, forbidden := range []string{"fonts.googleapis.com", "fonts.gstatic.com", "cdn.jsdelivr.net", "unpkg.com"} {
 		if strings.Contains(strings.ToLower(htmlBody), forbidden) {
@@ -428,7 +434,7 @@ func TestAPICloudRegisterLoginSyncLogoutAndWipe(t *testing.T) {
 	defer mockCloud.Close()
 
 	srcDir := t.TempDir()
-	srcSrv := NewServer("0.5.0", engine.NewManager(), state.NewStoreWithDir(srcDir), nil)
+	srcSrv := NewServer("0.5.1", engine.NewManager(), state.NewStoreWithDir(srcDir), nil)
 
 	// Загружаем подписку (серверы) и закрепляем избранное.
 	subInput := `{"input":"vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=tls&type=tcp#CloudDE\nvless://11111111-2222-3333-4444-555555555555@198.51.100.11:2053?security=tls&type=grpc#CloudNO"}`
@@ -496,7 +502,7 @@ func TestAPICloudRegisterLoginSyncLogoutAndWipe(t *testing.T) {
 	}
 
 	// На втором "школьном" клиенте входим в аккаунт и проверяем восстановление серверов и избранного.
-	dstSrv := NewServer("0.5.0", engine.NewManager(), state.NewStoreWithDir(t.TempDir()), nil)
+	dstSrv := NewServer("0.5.1", engine.NewManager(), state.NewStoreWithDir(t.TempDir()), nil)
 	loginBody, _ := json.Marshal(map[string]any{
 		"username":  "mark_cloud",
 		"password":  pass,
@@ -553,5 +559,105 @@ func TestAPICloudRegisterLoginSyncLogoutAndWipe(t *testing.T) {
 	mu.Unlock()
 	if !stillExists {
 		t.Fatal("wipe-exit must NOT delete the remote cloud account")
+	}
+}
+
+func TestAPISubscriptionZeroExposureAndRefresh(t *testing.T) {
+	srv := newTestServer(t)
+
+	// Без сохранённой подписки /api/subscription/refresh должен вернуть 400.
+	recEmpty := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recEmpty, httptest.NewRequest(http.MethodPost, "/api/subscription/refresh", bytes.NewBufferString(`{}`)))
+	if recEmpty.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on /api/subscription/refresh without saved sub, got %d", recEmpty.Code)
+	}
+	if !strings.Contains(recEmpty.Body.String(), "Нет сохранённой подписки для обновления") {
+		t.Fatalf("expected clear Russian error, got %s", recEmpty.Body.String())
+	}
+
+	var hits int
+	mockSub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if hits == 1 {
+			_, _ = w.Write([]byte("vless://11111111-2222-3333-4444-555555555555@198.51.100.20:443?security=tls&type=tcp#SubNode1"))
+			return
+		}
+		_, _ = w.Write([]byte("vless://11111111-2222-3333-4444-555555555555@198.51.100.20:443?security=tls&type=tcp#SubNode1\nvless://11111111-2222-3333-4444-555555555555@198.51.100.21:443?security=tls&type=tcp#SubNode2"))
+	}))
+	defer mockSub.Close()
+
+	secretToken := "super-secret-sub-token-987654"
+	secretURL := mockSub.URL + "/sub/" + secretToken
+
+	subReqBody, _ := json.Marshal(map[string]string{"input": secretURL})
+	recSub := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recSub, httptest.NewRequest(http.MethodPost, "/api/subscription", bytes.NewReader(subReqBody)))
+	if recSub.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/subscription, got %d: %s", recSub.Code, recSub.Body.String())
+	}
+	if strings.Contains(recSub.Body.String(), secretToken) || strings.Contains(recSub.Body.String(), "subscriptionUrl") {
+		t.Fatalf("POST /api/subscription leaked subscription URL: %s", recSub.Body.String())
+	}
+
+	// GET /api/status должен вернуть has_subscription: true и НЕ содержать секретный URL/токен.
+	recStatus := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recStatus, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	if recStatus.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/status, got %d", recStatus.Code)
+	}
+	statusBody := recStatus.Body.String()
+	if strings.Contains(statusBody, secretToken) || strings.Contains(statusBody, secretURL) || strings.Contains(statusBody, "subscriptionUrl") {
+		t.Fatalf("GET /api/status leaked subscription URL: %s", statusBody)
+	}
+	var stResp struct {
+		HasSubscription bool `json:"has_subscription"`
+	}
+	if err := json.Unmarshal(recStatus.Body.Bytes(), &stResp); err != nil {
+		t.Fatalf("unmarshal status: %v", err)
+	}
+	if !stResp.HasSubscription {
+		t.Fatal("expected has_subscription=true in GET /api/status")
+	}
+
+	// Закрепляем первый сервер в избранном, чтобы убедиться, что refresh сохраняет избранное.
+	var subResp struct {
+		Servers []struct {
+			ID string `json:"id"`
+		} `json:"servers"`
+	}
+	if err := json.Unmarshal(recSub.Body.Bytes(), &subResp); err != nil || len(subResp.Servers) != 1 {
+		t.Fatalf("expected 1 server from initial sub, err=%v", err)
+	}
+	favBody, _ := json.Marshal(map[string]any{"server_id": subResp.Servers[0].ID, "favorite": true})
+	recFav := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recFav, httptest.NewRequest(http.MethodPost, "/api/favorites", bytes.NewReader(favBody)))
+	if recFav.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/favorites, got %d", recFav.Code)
+	}
+
+	// POST /api/subscription/refresh должен обновить список серверов без раскрытия ссылки и сохранить избранное.
+	recRef := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recRef, httptest.NewRequest(http.MethodPost, "/api/subscription/refresh", bytes.NewBufferString(`{}`)))
+	if recRef.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/subscription/refresh, got %d: %s", recRef.Code, recRef.Body.String())
+	}
+	refBody := recRef.Body.String()
+	if strings.Contains(refBody, secretToken) || strings.Contains(refBody, secretURL) || strings.Contains(refBody, "subscriptionUrl") {
+		t.Fatalf("POST /api/subscription/refresh leaked subscription URL: %s", refBody)
+	}
+	var refResp struct {
+		Count           int      `json:"count"`
+		HasSubscription bool     `json:"has_subscription"`
+		Favorites       []string `json:"favorites"`
+	}
+	if err := json.Unmarshal(recRef.Body.Bytes(), &refResp); err != nil {
+		t.Fatalf("unmarshal refresh response: %v", err)
+	}
+	if refResp.Count != 2 || !refResp.HasSubscription {
+		t.Fatalf("unexpected refresh response: %+v", refResp)
+	}
+	if len(refResp.Favorites) != 1 || refResp.Favorites[0] != subResp.Servers[0].ID {
+		t.Fatalf("expected favorite preserved across refresh, got %v", refResp.Favorites)
 	}
 }
