@@ -1,5 +1,18 @@
 # Журнал изменений MOS-VPN
 
+## [0.5.2] — Облегчение Linux-бинарника (выборочные импорты Xray + UPX) и быстрое московское зеркало
+
+### Улучшения производительности и доставки
+- **Выборочная регистрация модулей `xray-core` (`internal/engine/xray_imports.go`)**:
+  - Убран полный импорт `main/distro/all` — из сборки исключены неиспользуемые тяжёлые модули (`wireguard`, `mkcp`, `commander`/gRPC API, `reverse`, `observatory`, `dokodemo`, `stats` и т. д.).
+  - Сохранена полная поддержка всех используемых протоколов и транспортов (`VLESS+Reality+Vision`, `gRPC+TLS+pcs`, `WS`, `xHTTP`, `HTTPUpgrade`, `Trojan`, `VMess`, `Shadowsocks`, `TCP headerType=http`, `dialerProxy`, маршрутизация РФ и блокировка `QUIC UDP:443`), подтверждено тестами с реальным `core.New(...)`.
+- **UPX-сжатие только для Linux-сборки в CI**:
+  - В `.github/workflows/build.yml` добавлено сжатие `upx --best --lzma` для `mos-vpn-linux-amd64` с проверкой запуска (`--version` и `/api/health`) прямо на раннере. Windows-бинарник `.exe` не сжимается во избежание ложных срабатываний антивирусов.
+- **Быстрое московское зеркало загрузок и bootstrap-скрипт (`https://vpn.mark-kun.ru`)**:
+  - В `cloud/src/server.js` добавлены маршруты `GET /dl/mos-vpn` (и алиас `/dl/mos-vpn-linux-amd64`), `GET /dl/info` и `GET /go` (POSIX-скрипт с прогресс-баром `curl -fL#` и автоматическим fallback в `/tmp/mos-vpn` при `noexec` на `~/Загрузки`).
+  - GitHub Actions автоматически загружает сжатый Linux-бинарник на VPS в `/var/www/mos-vpn-cloud/cloud/downloads` атомарно через временный файл.
+- **Обновлена инструкция быстрого старта** в `README.md`: добавлена короткая команда `curl -fsSL https://vpn.mark-kun.ru/go | sh`, явная команда с прогресс-баром `curl -fL#` и запасной вариант через GitHub Releases.
+
 ## [0.5.1] — Полное скрытие ссылки подписки и выравнивание тумблеров
 
 ### Исправления

@@ -10,7 +10,6 @@ import (
 	"github.com/Markhoodwink/mos-vpn/internal/sub"
 	xlog "github.com/xtls/xray-core/common/log"
 	core "github.com/xtls/xray-core/core"
-	_ "github.com/xtls/xray-core/main/distro/all"
 )
 
 const maxLogEntries = 200

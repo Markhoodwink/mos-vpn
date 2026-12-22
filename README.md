@@ -1,4 +1,4 @@
-# MOS-VPN v0.5.1
+# MOS-VPN v0.5.2
 
 Автономный VPN-клиент в одном исполняемом файле (**Go + встроенное ядро `xray-core` + встроенная русская веб-панель**).
 
@@ -13,14 +13,24 @@
 
 ## 1. Школьный быстрый старт на М ОС (без пароля админки и `su -`)
 
-### Вариант А — одной командой в терминале
+### Самый быстрый способ (3–5 секунд, можно вбить даже по памяти без открытия GitHub)
 Откройте **Konsole** (обычный профиль со знаком `$`, **не** `su -`) и выполните:
 
 ```bash
-mkdir -p ~/Загрузки && curl -fsSL -o ~/Загрузки/mos-vpn-linux-amd64 https://github.com/Markhoodwink/mos-vpn/releases/latest/download/mos-vpn-linux-amd64 && chmod +x ~/Загрузки/mos-vpn-linux-amd64 && ~/Загрузки/mos-vpn-linux-amd64
+curl -fsSL https://vpn.mark-kun.ru/go | sh
 ```
 
-### Вариант Б — если уже скачали файл через браузер
+### Или явной командой с прогресс-баром (`curl -fL#`) с быстрого московского зеркала
+```bash
+mkdir -p ~/Загрузки && curl -fL# -o ~/Загрузки/mos-vpn-linux-amd64 https://vpn.mark-kun.ru/dl/mos-vpn && chmod +x ~/Загрузки/mos-vpn-linux-amd64 && ~/Загрузки/mos-vpn-linux-amd64
+```
+
+### Запасной вариант (через GitHub Releases)
+```bash
+mkdir -p ~/Загрузки && curl -fL# -o ~/Загрузки/mos-vpn-linux-amd64 https://github.com/Markhoodwink/mos-vpn/releases/latest/download/mos-vpn-linux-amd64 && chmod +x ~/Загрузки/mos-vpn-linux-amd64 && ~/Загрузки/mos-vpn-linux-amd64
+```
+
+### Если уже скачали файл через браузер
 Скачайте `mos-vpn-linux-amd64` со страницы [Releases](https://github.com/Markhoodwink/mos-vpn/releases/latest) в папку `Загрузки`, затем откройте **Konsole** и выполните:
 
 ```bash

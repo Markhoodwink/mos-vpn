@@ -1,4 +1,4 @@
-package sub
+package sub_test
 
 import (
 	"bytes"
@@ -8,8 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	_ "github.com/Markhoodwink/mos-vpn/internal/engine"
+	. "github.com/Markhoodwink/mos-vpn/internal/sub"
 	core "github.com/xtls/xray-core/core"
-	_ "github.com/xtls/xray-core/main/distro/all"
 )
 
 // Валидный 32-байтный публичный ключ X25519 в формате base64url без padding для тестов Reality.

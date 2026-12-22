@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -11,7 +13,34 @@ import {
   verifyAuthKey,
 } from './storage.js';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.5.2';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DOWNLOAD_FILENAME = 'mos-vpn-linux-amd64';
+const MIRROR_DOWNLOAD_URL = 'https://vpn.mark-kun.ru/dl/mos-vpn';
+
+const BOOTSTRAP_SCRIPT = `#!/bin/sh
+set -eu
+
+DL_URL="${MIRROR_DOWNLOAD_URL}"
+DL_DIR="$HOME/Загрузки"
+TARGET="$DL_DIR/${DOWNLOAD_FILENAME}"
+
+echo "Скачивание MOS-VPN с быстрого зеркала..."
+mkdir -p "$DL_DIR"
+curl -fL# -o "$TARGET" "$DL_URL"
+chmod +x "$TARGET"
+
+if ! "$TARGET" --version >/dev/null 2>&1; then
+  echo "Запуск из $DL_DIR недоступен (возможно, noexec). Копирование в /tmp/mos-vpn..."
+  cp "$TARGET" /tmp/mos-vpn
+  chmod +x /tmp/mos-vpn
+  TARGET="/tmp/mos-vpn"
+fi
+
+echo "Запуск MOS-VPN..."
+exec "$TARGET"
+`;
 
 const AUTH_KEY_RE = /^[A-Za-z0-9+/=_-]{32,512}$/;
 const ALLOWED_VAULT_FORMATS = new Set(['mos-vpn-cloud-v1', 'mos-vpn-vault-v1']);
@@ -96,6 +125,7 @@ function createRateLimiter(maxRequests, windowMs) {
 
 export function createApp(options = {}) {
   const dataDir = options.dataDir ?? process.env.DATA_DIR ?? './data/runtime/users';
+  const downloadsDir = options.downloadsDir ?? process.env.DOWNLOADS_DIR ?? path.resolve(__dirname, '../downloads');
   const maxUsers = options.maxUsers ?? parseIntEnv(process.env.MAX_USERS, 50);
   const allowRegister = options.allowRegister ?? parseBoolEnv(process.env.ALLOW_REGISTER, true);
   const inviteCode = typeof (options.inviteCode ?? process.env.INVITE_CODE) === 'string'
@@ -118,6 +148,99 @@ export function createApp(options = {}) {
       service: 'mos-vpn-cloud',
       version: VERSION,
     });
+  });
+
+  async function handleBinaryDownload(_req, res, next) {
+    try {
+      const filePath = path.join(downloadsDir, DOWNLOAD_FILENAME);
+      let stat;
+      try {
+        stat = await fsp.stat(filePath);
+      } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          return res.status(404).json({
+            ok: false,
+            error: 'Сборка mos-vpn-linux-amd64 ещё не загружена на зеркало',
+          });
+        }
+        throw err;
+      }
+      if (!stat.isFile()) {
+        return res.status(404).json({
+          ok: false,
+          error: 'Сборка mos-vpn-linux-amd64 ещё не загружена на зеркало',
+        });
+      }
+
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Content-Disposition', `attachment; filename="${DOWNLOAD_FILENAME}"`);
+      res.setHeader('Cache-Control', 'no-cache');
+
+      const stream = fs.createReadStream(filePath);
+      stream.on('error', (streamErr) => {
+        if (!res.headersSent) {
+          return next(streamErr);
+        }
+        res.destroy(streamErr);
+      });
+      return stream.pipe(res);
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  app.get('/dl/mos-vpn', handleBinaryDownload);
+  app.get('/dl/mos-vpn-linux-amd64', handleBinaryDownload);
+
+  app.get('/dl/info', async (_req, res, next) => {
+    try {
+      const filePath = path.join(downloadsDir, DOWNLOAD_FILENAME);
+      let stat;
+      try {
+        stat = await fsp.stat(filePath);
+      } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          return res.json({
+            ok: true,
+            available: false,
+            filename: DOWNLOAD_FILENAME,
+            size_bytes: 0,
+            size_mb: 0,
+            updated_at: null,
+          });
+        }
+        throw err;
+      }
+      if (!stat.isFile()) {
+        return res.json({
+          ok: true,
+          available: false,
+          filename: DOWNLOAD_FILENAME,
+          size_bytes: 0,
+          size_mb: 0,
+          updated_at: null,
+        });
+      }
+      const sizeBytes = stat.size;
+      const sizeMB = Number((sizeBytes / (1024 * 1024)).toFixed(2));
+      return res.json({
+        ok: true,
+        available: true,
+        filename: DOWNLOAD_FILENAME,
+        size_bytes: sizeBytes,
+        size_mb: sizeMB,
+        updated_at: stat.mtime.toISOString(),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.get('/go', (_req, res) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    return res.send(BOOTSTRAP_SCRIPT);
   });
 
   app.post('/api/auth/register', authLimiter, async (req, res, next) => {

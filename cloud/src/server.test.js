@@ -17,7 +17,8 @@ const SAMPLE_VAULT = {
 
 async function withServer(options, fn) {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mos-vpn-cloud-test-'));
-  const app = createApp({ dataDir: tmpDir, ...options });
+  const downloadsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mos-vpn-cloud-dl-'));
+  const app = createApp({ dataDir: tmpDir, downloadsDir, ...options });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
@@ -35,10 +36,11 @@ async function withServer(options, fn) {
   }
 
   try {
-    await fn({ baseUrl, tmpDir, postJSON });
+    await fn({ baseUrl, tmpDir, downloadsDir, postJSON });
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(downloadsDir, { recursive: true, force: true });
   }
 }
 
@@ -178,5 +180,59 @@ test('invalid and path-traversal usernames are rejected with 400', async () => {
       });
       assert.equal(res.status, 400, `expected 400 for username ${JSON.stringify(badName)}`);
     }
+  });
+});
+
+test('GET /dl/mos-vpn and /dl/info handle absent and present binary', async () => {
+  await withServer({}, async ({ baseUrl, downloadsDir }) => {
+    const missingResp = await fetch(`${baseUrl}/dl/mos-vpn`);
+    assert.equal(missingResp.status, 404);
+    const missingJson = await missingResp.json();
+    assert.equal(missingJson.ok, false);
+
+    const infoMissingResp = await fetch(`${baseUrl}/dl/info`);
+    assert.equal(infoMissingResp.status, 200);
+    const infoMissing = await infoMissingResp.json();
+    assert.equal(infoMissing.ok, true);
+    assert.equal(infoMissing.available, false);
+    assert.equal(infoMissing.filename, 'mos-vpn-linux-amd64');
+    assert.equal(infoMissing.size_bytes, 0);
+
+    const payload = crypto.randomBytes(1024);
+    await fs.writeFile(path.join(downloadsDir, 'mos-vpn-linux-amd64'), payload);
+
+    const dlResp = await fetch(`${baseUrl}/dl/mos-vpn`);
+    assert.equal(dlResp.status, 200);
+    assert.equal(dlResp.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(dlResp.headers.get('content-length'), String(payload.length));
+    assert.equal(dlResp.headers.get('cache-control'), 'no-cache');
+    assert.match(dlResp.headers.get('content-disposition') || '', /mos-vpn-linux-amd64/);
+    const dlBuf = Buffer.from(await dlResp.arrayBuffer());
+    assert.deepEqual(dlBuf, payload);
+
+    const aliasResp = await fetch(`${baseUrl}/dl/mos-vpn-linux-amd64`);
+    assert.equal(aliasResp.status, 200);
+    assert.deepEqual(Buffer.from(await aliasResp.arrayBuffer()), payload);
+
+    const infoResp = await fetch(`${baseUrl}/dl/info`);
+    assert.equal(infoResp.status, 200);
+    const info = await infoResp.json();
+    assert.equal(info.ok, true);
+    assert.equal(info.available, true);
+    assert.equal(info.filename, 'mos-vpn-linux-amd64');
+    assert.equal(info.size_bytes, payload.length);
+    assert.ok(info.updated_at);
+  });
+});
+
+test('GET /go returns POSIX bootstrap script with fast mirror and fallback', async () => {
+  await withServer({}, async ({ baseUrl }) => {
+    const resp = await fetch(`${baseUrl}/go`);
+    assert.equal(resp.status, 200);
+    assert.match(resp.headers.get('content-type') || '', /text\/plain/i);
+    const text = await resp.text();
+    assert.match(text, /https:\/\/vpn\.mark-kun\.ru\/dl\/mos-vpn/);
+    assert.match(text, /curl -fL#/);
+    assert.match(text, /\/tmp\/mos-vpn/);
   });
 });

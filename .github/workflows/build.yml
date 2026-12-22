@@ -34,8 +34,11 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/mos-vpn-linux-amd64 ./cmd/mos-vpn
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/mos-vpn-windows-amd64.exe ./cmd/mos-vpn
 
-      - name: Проверка статической линковки Linux ELF
+      - name: Проверка статической линковки и размера Linux ELF (до UPX)
         run: |
+          echo "Размер до UPX:"
+          ls -lh dist/mos-vpn-linux-amd64
+          echo "Байты до UPX: $(stat -c%s dist/mos-vpn-linux-amd64)"
           file dist/mos-vpn-linux-amd64
           file dist/mos-vpn-linux-amd64 | grep -qi "statically linked"
           if ldd dist/mos-vpn-linux-amd64 2>&1 | grep -qvE "not a dynamic executable|statically linked"; then
@@ -44,7 +47,16 @@ jobs:
             exit 1
           fi
 
-      - name: Smoke-тест Linux бинарника
+      - name: Сжатие Linux бинарника через UPX (Windows .exe не сжимается)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y upx-ucl
+          upx --best --lzma dist/mos-vpn-linux-amd64
+          echo "Размер после UPX:"
+          ls -lh dist/mos-vpn-linux-amd64
+          echo "Байты после UPX: $(stat -c%s dist/mos-vpn-linux-amd64)"
+
+      - name: Smoke-тест UPX-сжатого Linux бинарника
         run: |
           ./dist/mos-vpn-linux-amd64 --version
           ./dist/mos-vpn-linux-amd64 --no-open --port 18080 &
@@ -63,11 +75,28 @@ jobs:
             dist/mos-vpn-linux-amd64
             dist/mos-vpn-windows-amd64.exe
 
-      - name: Публикация GitHub Release v0.5.1
+      - name: Загрузка Linux бинарника на московское зеркало VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          KEY_FILE="$RUNNER_TEMP/vps_deploy_key"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          SSH_OPTS="-i $KEY_FILE -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+          REMOTE_DIR="/var/www/mos-vpn-cloud/cloud/downloads"
+          ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" "mkdir -p ${REMOTE_DIR}"
+          scp $SSH_OPTS dist/mos-vpn-linux-amd64 "${VPS_USER}@${VPS_HOST}:${REMOTE_DIR}/mos-vpn-linux-amd64.tmp"
+          ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" "chmod 644 ${REMOTE_DIR}/mos-vpn-linux-amd64.tmp && mv -f ${REMOTE_DIR}/mos-vpn-linux-amd64.tmp ${REMOTE_DIR}/mos-vpn-linux-amd64 && ls -lh ${REMOTE_DIR}/mos-vpn-linux-amd64"
+
+      - name: Публикация GitHub Release v0.5.2
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.5.1
-          name: MOS-VPN v0.5.1
+          tag_name: v0.5.2
+          name: MOS-VPN v0.5.2
           body_path: CHANGELOG.md
           files: |
             dist/mos-vpn-linux-amd64
@@ -77,10 +106,10 @@ jobs:
         if: always()
         run: |
           if [ "${{ job.status }}" = "success" ]; then
-            MSG="GitHub Actions: MOS-VPN v0.5.1 успешно собран, статическая линковка и smoke-тест пройдены, релиз опубликован."
+            MSG="GitHub Actions: MOS-VPN v0.5.2 собран, сжат UPX, проверен, загружен на зеркало vpn.mark-kun.ru/dl/mos-vpn и опубликован в GitHub Releases."
             PRIO="default"
           else
-            MSG="GitHub Actions: ошибка при сборке или проверке MOS-VPN v0.5.1 (статус: ${{ job.status }})."
+            MSG="GitHub Actions: ошибка при сборке или публикации MOS-VPN v0.5.2 (статус: ${{ job.status }})."
             PRIO="high"
           fi
           curl -fsS -H "Title: MOS-VPN CI" -H "Priority: ${PRIO}" -d "${MSG}" https://ntfy.sh/agent_work || true
