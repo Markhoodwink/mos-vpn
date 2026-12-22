@@ -359,3 +359,228 @@ func TestUpstreamProxyChainingXrayConfig(t *testing.T) {
 		t.Fatalf("expected error for non-http upstream proxy")
 	}
 }
+
+func assertLowLatencySockopt(t *testing.T, label string, sockopt map[string]any) {
+	t.Helper()
+	if sockopt == nil {
+		t.Fatalf("%s: expected sockopt map, got nil", label)
+	}
+	if v, ok := sockopt["tcpNoDelay"].(bool); !ok || !v {
+		t.Fatalf("%s: expected sockopt.tcpNoDelay=true, got %#v", label, sockopt["tcpNoDelay"])
+	}
+	if v, ok := sockopt["tcpKeepAliveIdle"].(float64); !ok || v != 15 {
+		t.Fatalf("%s: expected sockopt.tcpKeepAliveIdle=15, got %#v", label, sockopt["tcpKeepAliveIdle"])
+	}
+	if v, ok := sockopt["tcpKeepAliveInterval"].(float64); !ok || v != 10 {
+		t.Fatalf("%s: expected sockopt.tcpKeepAliveInterval=10, got %#v", label, sockopt["tcpKeepAliveInterval"])
+	}
+	if v, ok := sockopt["tcpUserTimeout"].(float64); !ok || v != 10000 {
+		t.Fatalf("%s: expected sockopt.tcpUserTimeout=10000, got %#v", label, sockopt["tcpUserTimeout"])
+	}
+	if _, exists := sockopt["tcpFastOpen"]; exists {
+		t.Fatalf("%s: tcpFastOpen must not be set on school networks, got %#v", label, sockopt["tcpFastOpen"])
+	}
+}
+
+func TestLowLatencyTunnelTuningAllProtocolsAndCoreNew(t *testing.T) {
+	pcs := "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+	nodes := []ServerNode{
+		{
+			ID:          "ll-vless-reality",
+			Name:        "VLESS-REALITY",
+			Protocol:    "vless",
+			Host:        "198.51.100.50",
+			Port:        443,
+			UUID:        "11111111-2222-3333-4444-555555555555",
+			Flow:        "xtls-rprx-vision",
+			Network:     "tcp",
+			Security:    "reality",
+			SNI:         "www.microsoft.com",
+			Fingerprint: "chrome",
+			PublicKey:   testRealityPBK,
+			ShortID:     "0102",
+		},
+		{
+			ID:                   "ll-vless-grpc-multi",
+			Name:                 "VLESS-gRPC-TLS-PCS-Multi",
+			Protocol:             "vless",
+			Host:                 "198.51.100.51",
+			Port:                 443,
+			UUID:                 "11111111-2222-3333-4444-555555555555",
+			Network:              "grpc",
+			Security:             "tls",
+			SNI:                  "cdn.example.net",
+			Fingerprint:          "chrome",
+			ServiceName:          "x5.lk.v1.AccountService",
+			GRPCMode:             "multi",
+			Authority:            "grpc.example.net",
+			PinnedPeerCertSha256: pcs,
+		},
+		{
+			ID:          "ll-vless-grpc-single",
+			Name:        "VLESS-gRPC-TLS-Single",
+			Protocol:    "vless",
+			Host:        "198.51.100.52",
+			Port:        443,
+			UUID:        "11111111-2222-3333-4444-555555555555",
+			Network:     "grpc",
+			Security:    "tls",
+			SNI:         "cdn.example.net",
+			ServiceName: "svc",
+			GRPCMode:    "",
+		},
+		{
+			ID:       "ll-trojan",
+			Name:     "Trojan-TLS",
+			Protocol: "trojan",
+			Host:     "198.51.100.53",
+			Port:     443,
+			Password: "secret",
+			Network:  "tcp",
+			Security: "tls",
+			SNI:      "trojan.example.com",
+		},
+		{
+			ID:       "ll-vmess",
+			Name:     "VMess-WS",
+			Protocol: "vmess",
+			Host:     "198.51.100.54",
+			Port:     443,
+			UUID:     "11111111-2222-3333-4444-555555555555",
+			Method:   "auto",
+			Network:  "ws",
+			Security: "tls",
+			SNI:      "vmess.example.com",
+			Path:     "/ws",
+		},
+		{
+			ID:       "ll-ss",
+			Name:     "Shadowsocks",
+			Protocol: "ss",
+			Host:     "198.51.100.55",
+			Port:     8388,
+			Method:   "aes-256-gcm",
+			Password: "ss-password",
+		},
+	}
+
+	checkConfig := func(t *testing.T, node ServerNode, opts BuildOptions) {
+		t.Helper()
+		cfgBytes, err := BuildXrayConfigWithOptions(node, "", opts)
+		if err != nil {
+			t.Fatalf("BuildXrayConfigWithOptions(%s) error: %v", node.Name, err)
+		}
+
+		// Проверяем, что конфиг не только парсится, но и создаёт реальный экземпляр ядра Xray.
+		loaded, err := core.LoadConfig("json", bytes.NewReader(cfgBytes))
+		if err != nil {
+			t.Fatalf("core.LoadConfig(%s) error: %v\nJSON:\n%s", node.Name, err, string(cfgBytes))
+		}
+		inst, err := core.New(loaded)
+		if err != nil {
+			t.Fatalf("core.New(%s) error: %v\nJSON:\n%s", node.Name, err, string(cfgBytes))
+		}
+		_ = inst.Close()
+
+		var cfg map[string]any
+		if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
+			t.Fatalf("unmarshal(%s): %v", node.Name, err)
+		}
+
+		// Policy checks.
+		policyObj, _ := cfg["policy"].(map[string]any)
+		levels, _ := policyObj["levels"].(map[string]any)
+		lvl0, _ := levels["0"].(map[string]any)
+		if lvl0 == nil {
+			t.Fatalf("%s: expected policy.levels[\"0\"], got %#v", node.Name, cfg["policy"])
+		}
+		if v, ok := lvl0["connIdle"].(float64); !ok || v != 600 {
+			t.Fatalf("%s: expected policy.levels[\"0\"].connIdle=600, got %#v", node.Name, lvl0["connIdle"])
+		}
+		if v, ok := lvl0["handshake"].(float64); !ok || v != 8 {
+			t.Fatalf("%s: expected policy.levels[\"0\"].handshake=8, got %#v", node.Name, lvl0["handshake"])
+		}
+		if v, ok := lvl0["uplinkOnly"].(float64); !ok || v != 2 {
+			t.Fatalf("%s: expected policy.levels[\"0\"].uplinkOnly=2, got %#v", node.Name, lvl0["uplinkOnly"])
+		}
+		if v, ok := lvl0["downlinkOnly"].(float64); !ok || v != 5 {
+			t.Fatalf("%s: expected policy.levels[\"0\"].downlinkOnly=5, got %#v", node.Name, lvl0["downlinkOnly"])
+		}
+		if _, exists := lvl0["statsUserUplink"]; exists {
+			t.Fatalf("%s: statsUserUplink must be omitted", node.Name)
+		}
+		if _, exists := lvl0["statsUserDownlink"]; exists {
+			t.Fatalf("%s: statsUserDownlink must be omitted", node.Name)
+		}
+
+		// Outbounds checks.
+		outbounds, _ := cfg["outbounds"].([]any)
+		var proxyOB, upstreamOB map[string]any
+		for _, item := range outbounds {
+			ob, _ := item.(map[string]any)
+			switch ob["tag"] {
+			case "proxy":
+				proxyOB = ob
+			case "upstream-proxy":
+				upstreamOB = ob
+			}
+		}
+		if proxyOB == nil {
+			t.Fatalf("%s: missing proxy outbound", node.Name)
+		}
+
+		muxObj, _ := proxyOB["mux"].(map[string]any)
+		if enabled, ok := muxObj["enabled"].(bool); !ok || enabled {
+			t.Fatalf("%s: expected proxy.mux.enabled=false, got %#v", node.Name, muxObj)
+		}
+		if conc, ok := muxObj["concurrency"].(float64); !ok || conc != -1 {
+			t.Fatalf("%s: expected proxy.mux.concurrency=-1, got %#v", node.Name, muxObj)
+		}
+
+		stream, _ := proxyOB["streamSettings"].(map[string]any)
+		sockopt, _ := stream["sockopt"].(map[string]any)
+		assertLowLatencySockopt(t, node.Name+" proxy", sockopt)
+
+		if opts.UpstreamProxy != "" {
+			if dp, _ := sockopt["dialerProxy"].(string); dp != "upstream-proxy" {
+				t.Fatalf("%s: expected dialerProxy=upstream-proxy preserved, got %#v", node.Name, sockopt["dialerProxy"])
+			}
+			if upstreamOB == nil {
+				t.Fatalf("%s: missing upstream-proxy outbound", node.Name)
+			}
+			upStream, _ := upstreamOB["streamSettings"].(map[string]any)
+			upSockopt, _ := upStream["sockopt"].(map[string]any)
+			assertLowLatencySockopt(t, node.Name+" upstream-proxy", upSockopt)
+		}
+
+		if node.Network == "grpc" {
+			grpcObj, _ := stream["grpcSettings"].(map[string]any)
+			if grpcObj == nil {
+				t.Fatalf("%s: expected grpcSettings", node.Name)
+			}
+			if v, ok := grpcObj["idle_timeout"].(float64); !ok || v != 30 {
+				t.Fatalf("%s: expected grpcSettings.idle_timeout=30, got %#v", node.Name, grpcObj["idle_timeout"])
+			}
+			if v, ok := grpcObj["health_check_timeout"].(float64); !ok || v != 10 {
+				t.Fatalf("%s: expected grpcSettings.health_check_timeout=10, got %#v", node.Name, grpcObj["health_check_timeout"])
+			}
+			if v, ok := grpcObj["permit_without_stream"].(bool); !ok || !v {
+				t.Fatalf("%s: expected grpcSettings.permit_without_stream=true, got %#v", node.Name, grpcObj["permit_without_stream"])
+			}
+			if strings.EqualFold(node.GRPCMode, "multi") {
+				if v, ok := grpcObj["multiMode"].(bool); !ok || !v {
+					t.Fatalf("%s: expected multiMode=true, got %#v", node.Name, grpcObj["multiMode"])
+				}
+			} else {
+				if _, exists := grpcObj["multiMode"]; exists {
+					t.Fatalf("%s: multiMode must not be forced when URI mode is not multi, got %#v", node.Name, grpcObj["multiMode"])
+				}
+			}
+		}
+	}
+
+	for _, n := range nodes {
+		checkConfig(t, n, BuildOptions{})
+		checkConfig(t, n, BuildOptions{UpstreamProxy: "http://10.0.0.1:3128"})
+	}
+}

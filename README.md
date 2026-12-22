@@ -1,4 +1,4 @@
-# MOS-VPN v0.5.2
+# MOS-VPN v0.5.3
 
 Автономный VPN-клиент в одном исполняемом файле (**Go + встроенное ядро `xray-core` + встроенная русская веб-панель**).
 
@@ -158,6 +158,7 @@ chmod +x ~/Загрузки/mos-vpn-linux-amd64
 - **Форматы подписок:** HTTPS-подписки, Base64, списки URI, JSON-конфиги Xray.
 - **Протоколы и транспорты:** `VLESS` (включая `REALITY` + `xtls-rprx-vision`), `Trojan`, `VMess`, `Shadowsocks` (`ss://`), транспорты `TCP`, `WS`, `gRPC`, `HTTPUpgrade`, `xHTTP`, поддержка `pcs` (`pinnedPeerCertSha256`).
 - **Блокировка QUIC (`udp:443`):** встроенное правило `block` для `UDP:443` переводит браузеры на TCP/HTTP2 поверх туннеля и устраняет подвисания видеопотоков.
+- **Тюнинг низкой задержки:** TCP keepalive (`15 с / 10 с`, `tcpUserTimeout: 10000 мс`), `tcpNoDelay`, gRPC HTTP/2 keepalive (`30 с / 10 с`, `permit_without_stream`), политика `connIdle: 600 с` и явное отключение `mux` для стабильных WebSocket-сессий.
 
 ### Локальная сборка из исходников (Go)
 ```powershell

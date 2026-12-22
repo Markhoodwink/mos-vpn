@@ -19,7 +19,7 @@ func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	store := state.NewStoreWithDir(t.TempDir())
 	mgr := engine.NewManager()
-	return NewServer("0.5.2", mgr, store, nil)
+	return NewServer("0.5.3", mgr, store, nil)
 }
 
 func TestAPIHealthAndStatus(t *testing.T) {
@@ -36,7 +36,7 @@ func TestAPIHealthAndStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
 		t.Fatalf("unmarshal health: %v", err)
 	}
-	if health["ok"] != true || health["version"] != "0.5.2" {
+	if health["ok"] != true || health["version"] != "0.5.3" {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
@@ -121,7 +121,7 @@ func TestEmbeddedWebUISelfContained(t *testing.T) {
 	htmlBody := recHTML.Body.String()
 	for _, want := range []string{
 		"MOS-VPN",
-		"v0.5.2",
+		"v0.5.3",
 		"refreshSubBtn",
 		"replaceSubBtn",
 		"cancelReplaceSubBtn",
@@ -434,7 +434,7 @@ func TestAPICloudRegisterLoginSyncLogoutAndWipe(t *testing.T) {
 	defer mockCloud.Close()
 
 	srcDir := t.TempDir()
-	srcSrv := NewServer("0.5.2", engine.NewManager(), state.NewStoreWithDir(srcDir), nil)
+	srcSrv := NewServer("0.5.3", engine.NewManager(), state.NewStoreWithDir(srcDir), nil)
 
 	// Загружаем подписку (серверы) и закрепляем избранное.
 	subInput := `{"input":"vless://11111111-2222-3333-4444-555555555555@198.51.100.10:443?security=tls&type=tcp#CloudDE\nvless://11111111-2222-3333-4444-555555555555@198.51.100.11:2053?security=tls&type=grpc#CloudNO"}`
@@ -502,7 +502,7 @@ func TestAPICloudRegisterLoginSyncLogoutAndWipe(t *testing.T) {
 	}
 
 	// На втором "школьном" клиенте входим в аккаунт и проверяем восстановление серверов и избранного.
-	dstSrv := NewServer("0.5.2", engine.NewManager(), state.NewStoreWithDir(t.TempDir()), nil)
+	dstSrv := NewServer("0.5.3", engine.NewManager(), state.NewStoreWithDir(t.TempDir()), nil)
 	loginBody, _ := json.Marshal(map[string]any{
 		"username":  "mark_cloud",
 		"password":  pass,

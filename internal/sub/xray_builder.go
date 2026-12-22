@@ -112,21 +112,42 @@ func BuildXrayConfigWithOptions(node ServerNode, subHost string, opts BuildOptio
 				},
 			}
 		}
+		upstreamStream := map[string]any{
+			"network": "tcp",
+		}
+		applyLowLatencySockopt(upstreamStream)
 		upstreamOutbound = map[string]any{
 			"tag":      "upstream-proxy",
 			"protocol": "http",
 			"settings": map[string]any{
 				"servers": []map[string]any{serverEntry},
 			},
+			"streamSettings": upstreamStream,
 		}
 		stream, _ := proxyOutbound["streamSettings"].(map[string]any)
 		if stream == nil {
 			stream = map[string]any{"network": "tcp"}
 		}
-		stream["sockopt"] = map[string]any{
-			"dialerProxy": "upstream-proxy",
+		sockopt, _ := stream["sockopt"].(map[string]any)
+		if sockopt == nil {
+			sockopt = map[string]any{}
 		}
+		sockopt["dialerProxy"] = "upstream-proxy"
+		stream["sockopt"] = sockopt
+		applyLowLatencySockopt(stream)
 		proxyOutbound["streamSettings"] = stream
+	} else {
+		stream, _ := proxyOutbound["streamSettings"].(map[string]any)
+		if stream == nil {
+			stream = map[string]any{"network": "tcp"}
+		}
+		applyLowLatencySockopt(stream)
+		proxyOutbound["streamSettings"] = stream
+	}
+
+	proxyOutbound["mux"] = map[string]any{
+		"enabled":     false,
+		"concurrency": -1,
 	}
 
 	outbounds := []map[string]any{
@@ -200,6 +221,16 @@ func BuildXrayConfigWithOptions(node ServerNode, subHost string, opts BuildOptio
 	cfg := map[string]any{
 		"log": map[string]any{
 			"loglevel": logLevel,
+		},
+		"policy": map[string]any{
+			"levels": map[string]any{
+				"0": map[string]any{
+					"handshake":    8,
+					"connIdle":     600,
+					"uplinkOnly":   2,
+					"downlinkOnly": 5,
+				},
+			},
 		},
 		"inbounds":  inbounds,
 		"outbounds": outbounds,
@@ -347,6 +378,23 @@ func buildProxyOutbound(node ServerNode) (map[string]any, error) {
 	return outbound, nil
 }
 
+// applyLowLatencySockopt добавляет параметры низкой задержки и keepalive в streamSettings.sockopt,
+// сохраняя существующие ключи (например, dialerProxy).
+func applyLowLatencySockopt(streamSettings map[string]any) {
+	if streamSettings == nil {
+		return
+	}
+	sockopt, _ := streamSettings["sockopt"].(map[string]any)
+	if sockopt == nil {
+		sockopt = map[string]any{}
+	}
+	sockopt["tcpNoDelay"] = true
+	sockopt["tcpKeepAliveIdle"] = 15
+	sockopt["tcpKeepAliveInterval"] = 10
+	sockopt["tcpUserTimeout"] = 10000
+	streamSettings["sockopt"] = sockopt
+}
+
 func mapOutboundProtocol(proto string) string {
 	if proto == "ss" {
 		return "shadowsocks"
@@ -419,7 +467,10 @@ func buildStreamSettings(node ServerNode) map[string]any {
 		stream["wsSettings"] = ws
 	case "grpc":
 		grpc := map[string]any{
-			"serviceName": node.ServiceName,
+			"serviceName":           node.ServiceName,
+			"idle_timeout":          30,
+			"health_check_timeout":  10,
+			"permit_without_stream": true,
 		}
 		if strings.EqualFold(node.GRPCMode, "multi") {
 			grpc["multiMode"] = true

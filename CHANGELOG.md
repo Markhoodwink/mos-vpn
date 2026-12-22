@@ -1,5 +1,17 @@
 # Журнал изменений MOS-VPN
 
+## [0.5.3] — Низкая задержка и стабильность туннеля (keepalive, gRPC ping, policy и без mux)
+
+### Исправления
+- **TCP keepalive и `tcpNoDelay` на исходящих сокетах (`internal/sub/xray_builder.go`)**:
+  - Добавлен общий помощник `applyLowLatencySockopt`, который аккуратно дополняет `streamSettings.sockopt` (с сохранением `dialerProxy: "upstream-proxy"`) для всех протоколов (`VLESS`, `Trojan`, `VMess`, `Shadowsocks`) и цепочки `upstream-proxy`.
+  - Установлены `tcpNoDelay: true`, `tcpKeepAliveIdle: 15`, `tcpKeepAliveInterval: 10` и `tcpUserTimeout: 10000` (10 с на Linux для быстрого обнаружения обрывов). `tcpFastOpen` намеренно не включается ради совместимости со школьными сетями.
+- **Keepalive для `gRPC`-транспорта**:
+  - В `grpcSettings` добавлены `idle_timeout: 30`, `health_check_timeout: 10` и `permit_without_stream: true` без изменения `multiMode` из подписки.
+- **Политика соединений Xray и явное отключение `mux`**:
+  - Добавлена секция `policy.levels["0"]` (`handshake: 8`, `connIdle: 600`, `uplinkOnly: 2`, `downlinkOnly: 5`) без включения статистики пользователей, чтобы долгие WebSocket-сессии не закрывались преждевременно.
+  - На исходящем `"proxy"` явно задан `"mux": {"enabled": false, "concurrency": -1}` для исключения лишней задержки и блокировки очереди.
+
 ## [0.5.2] — Облегчение Linux-бинарника (выборочные импорты Xray + UPX) и быстрое московское зеркало
 
 ### Улучшения производительности и доставки

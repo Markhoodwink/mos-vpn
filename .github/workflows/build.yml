@@ -92,11 +92,11 @@ jobs:
           scp $SSH_OPTS dist/mos-vpn-linux-amd64 "${VPS_USER}@${VPS_HOST}:${REMOTE_DIR}/mos-vpn-linux-amd64.tmp"
           ssh $SSH_OPTS "${VPS_USER}@${VPS_HOST}" "chmod 644 ${REMOTE_DIR}/mos-vpn-linux-amd64.tmp && mv -f ${REMOTE_DIR}/mos-vpn-linux-amd64.tmp ${REMOTE_DIR}/mos-vpn-linux-amd64 && ls -lh ${REMOTE_DIR}/mos-vpn-linux-amd64"
 
-      - name: Публикация GitHub Release v0.5.2
+      - name: Публикация GitHub Release v0.5.3
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.5.2
-          name: MOS-VPN v0.5.2
+          tag_name: v0.5.3
+          name: MOS-VPN v0.5.3
           body_path: CHANGELOG.md
           files: |
             dist/mos-vpn-linux-amd64
@@ -106,10 +106,10 @@ jobs:
         if: always()
         run: |
           if [ "${{ job.status }}" = "success" ]; then
-            MSG="GitHub Actions: MOS-VPN v0.5.2 собран, сжат UPX, проверен, загружен на зеркало vpn.mark-kun.ru/dl/mos-vpn и опубликован в GitHub Releases."
+            MSG="GitHub Actions: MOS-VPN v0.5.3 собран, сжат UPX, проверен, загружен на зеркало vpn.mark-kun.ru/dl/mos-vpn и опубликован в GitHub Releases."
             PRIO="default"
           else
-            MSG="GitHub Actions: ошибка при сборке или публикации MOS-VPN v0.5.2 (статус: ${{ job.status }})."
+            MSG="GitHub Actions: ошибка при сборке или публикации MOS-VPN v0.5.3 (статус: ${{ job.status }})."
             PRIO="high"
           fi
           curl -fsS -H "Title: MOS-VPN CI" -H "Priority: ${PRIO}" -d "${MSG}" https://ntfy.sh/agent_work || true
